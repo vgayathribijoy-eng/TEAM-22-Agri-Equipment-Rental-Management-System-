@@ -1,0 +1,278 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>DhartiFlow | Executive Console</title>
+
+    <link rel="stylesheet"
+          href="{{ url_for('static', filename='css/style.css') }}">
+
+    <script src="{{ url_for('static', filename='js/script.js') }}"
+            defer></script>
+</head>
+
+<body>
+
+<div class="app">
+
+    <!-- SIDEBAR -->
+    <aside class="sidebar">
+
+        <div class="brand">
+            <div class="brand-icon">🌾</div>
+            <div>
+                <h2>DhartiFlow</h2>
+                <p>Executive Console</p>
+            </div>
+        </div>
+
+        <p class="menu-label">WORKSPACE</p>
+
+        <nav>
+            <button class="nav-item active" data-page="overview">▦ Overview</button>
+            <button class="nav-item" data-page="calls">☎ Incoming Calls</button>
+            <button class="nav-item" data-page="booking">＋ New Booking</button>
+            <button class="nav-item" data-page="bookings">▣ Bookings</button>
+            <button class="nav-item" data-page="history">◷ Call History</button>
+            <button class="nav-item" data-page="sms">✉ SMS Confirmation</button>
+        </nav>
+
+        <div class="online-status">
+            <span class="status-dot"></span>
+            Executive Online
+        </div>
+
+    </aside>
+
+
+    <!-- MAIN -->
+    <main class="main">
+
+        <header class="topbar">
+            <div>
+                <p class="breadcrumb">DhartiFlow / Executive</p>
+                <h1 id="page-title">Executive Overview</h1>
+                <p class="subtitle">Manage farmer calls and bookings.</p>
+            </div>
+
+            <div class="top-actions">
+                <span class="profile">Executive</span>
+                <button class="primary-btn" id="simulate-call">
+                    ☎ Simulate Call
+                </button>
+            </div>
+        </header>
+
+
+        <!-- INCOMING CALL -->
+        <section id="incoming-call" class="call-alert hidden">
+            <div>
+                <h3>Incoming Farmer Call</h3>
+                <p id="caller-number">Unknown number</p>
+            </div>
+
+            <div class="call-buttons">
+                <button id="answer-call" class="answer-btn">Answer</button>
+                <button id="reject-call" class="reject-btn">Reject</button>
+            </div>
+        </section>
+
+
+        <!-- ACTIVE CALL -->
+        <section id="active-call" class="active-call hidden">
+            <div>
+                <p>CONNECTED CALL</p>
+                <h2 id="active-number"></h2>
+                <span id="call-duration">Connected</span>
+            </div>
+
+            <button id="end-call" class="reject-btn">End Call</button>
+        </section>
+
+
+        <!-- OVERVIEW -->
+        <section id="overview" class="page">
+
+            <div class="stats-grid">
+
+                <div class="stat-card">
+                    <p>Total Calls</p>
+                    <h2 id="total-calls">0</h2>
+                    <span>Calls received</span>
+                </div>
+
+                <div class="stat-card">
+                    <p>Missed Calls</p>
+                    <h2 id="missed-calls">0</h2>
+                    <span>Require attention</span>
+                </div>
+
+                <div class="stat-card">
+                    <p>Total Bookings</p>
+                    <h2 id="total-bookings">0</h2>
+                    <span>Booking requests</span>
+                </div>
+
+                <div class="stat-card">
+                    <p>Executive Status</p>
+                    <h2>Online</h2>
+                    <span>Ready for calls</span>
+                </div>
+
+            </div>
+
+            <div class="content-grid">
+
+                <div class="panel">
+                    <h3>Quick Actions</h3>
+
+                    <button class="action-btn" data-go="booking">
+                        + Create New Booking
+                    </button>
+
+                    <button class="action-btn secondary"
+                            data-go="history">
+                        View Call History
+                    </button>
+                </div>
+
+                <div class="panel">
+                    <h3>Recent Bookings</h3>
+                    <div id="recent-bookings">
+                        <p>No bookings available yet.</p>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+
+        <!-- NEW BOOKING -->
+        <section id="booking" class="page hidden">
+
+            <div class="panel booking-panel">
+
+                <h2>Farmer Booking Form</h2>
+                <p>Enter the farmer's details.</p>
+
+                <form id="booking-form">
+
+                    <div class="form-grid">
+
+                        <div>
+                            <label>Farmer Name</label>
+                            <input name="name" required
+                                   placeholder="Enter farmer name">
+                        </div>
+
+                        <div>
+                            <label>Phone Number</label>
+                            <input name="phone" type="tel"
+                                   pattern="[0-9]{10}"
+                                   maxlength="10" required
+                                   placeholder="10-digit mobile number">
+                        </div>
+
+                        <div>
+                            <label>Village</label>
+                            <input name="village" required
+                                   placeholder="Enter village">
+                        </div>
+
+                        <div>
+                            <label>Equipment</label>
+                            <select name="equipment">
+                                <option>Tractor</option>
+                                <option>Rotavator</option>
+                                <option>Harvester</option>
+                                <option>Seed Drill</option>
+                                <option>Straw Reaper</option>
+                            </select>
+                        </div>
+
+                        <div>
+                            <label>Land Area (Acres)</label>
+                            <input name="acres" type="number"
+                                   min="0.01" step="0.01" required>
+                        </div>
+
+                        <div>
+                            <label>Required Date</label>
+                            <input name="date" type="date" required>
+                        </div>
+
+                        <div class="full-width">
+                            <label>Call Notes</label>
+                            <textarea name="notes"
+                                      placeholder="Farmer requirements..."></textarea>
+                        </div>
+
+                    </div>
+
+                    <button type="submit" class="primary-btn">
+                        Save Booking
+                    </button>
+
+                </form>
+
+            </div>
+        </section>
+
+
+        <!-- BOOKINGS -->
+        <section id="bookings" class="page hidden">
+            <div class="panel">
+                <h2>All Bookings</h2>
+
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Farmer</th>
+                                <th>Phone</th>
+                                <th>Equipment</th>
+                                <th>Village</th>
+                                <th>Acres</th>
+                                <th>Date</th>
+                                <th>Status</th>
+                            </tr>
+                        </thead>
+                        <tbody id="booking-table"></tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+
+        <!-- CALL HISTORY -->
+        <section id="history" class="page hidden">
+            <div class="panel">
+                <h2>Call History</h2>
+                <input id="call-search"
+                       placeholder="Search farmer or phone number">
+
+                <div id="call-history"></div>
+            </div>
+        </section>
+
+
+        <!-- SMS -->
+        <section id="sms" class="page hidden">
+            <div class="panel">
+                <h2>SMS Confirmation Preview</h2>
+                <div id="sms-preview">
+                    No confirmation generated yet.
+                </div>
+                <p class="muted">Preview only. Actual SMS integration comes later.</p>
+            </div>
+        </section>
+
+    </main>
+
+</div>
+
+</body>
+</html>
