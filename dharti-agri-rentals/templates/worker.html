@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% block title %}Worker Dashboard — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1>Worker Dashboard</h1>
+      <p>Welcome, <strong>{{ user.name }}</strong> ({{ user.phone }}) • Workers are also customers: you can join jobs, rent machines, or buy supplies.</p>
+    </div>
+    <div class="flex gap-1">
+      <a href="/customer" class="btn btn-outline btn-sm">Rent Machine (Customer View)</a>
+      <a href="/bill/{{ user.id }}" class="btn btn-primary btn-sm" target="_blank">My Bills</a>
+    </div>
+  </div>
+
+  <div class="alert alert-info">
+    <strong>Flexible Hours:</strong> You can work <strong>any hours in a day</strong>. Choose any job below, send your <strong>Day</strong>, <strong>Hours per day</strong>, and <strong>How long (days)</strong> to join!
+  </div>
+
+  <div class="tabs">
+    <button type="button" class="tab-btn active" data-tab="w-tab-join">Join Any Job</button>
+    <button type="button" class="tab-btn" data-tab="w-tab-my">My Joined Jobs</button>
+    <button type="button" class="tab-btn" data-tab="w-tab-shop">Buy Farm Stuff (Customer)</button>
+  </div>
+
+  <!-- TAB 1: JOIN ANY JOB -->
+  <div id="w-tab-join" class="tab-panel active">
+    <div class="grid-2" style="grid-template-columns:0.95fr 1.25fr;align-items:start;">
+      <div class="card">
+        <h2 class="card-title">Send Your Work Availability</h2>
+        <form id="worker-join-form" class="form-grid" style="grid-template-columns:1fr;">
+          <div class="form-group">
+            <label for="w-job">Job to Join</label>
+            <select id="w-job">
+              <option value="">Any / General Farm Work</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="w-date">Start Day *</label>
+            <input id="w-date" type="date" required />
+          </div>
+          <div class="form-group">
+            <label for="w-hours">Hours per Day (any hours) *</label>
+            <input id="w-hours" type="number" step="0.5" min="0.5" max="24" value="4" required />
+            <span class="field-hint">Work any hours in a day (e.g. 2, 4, 8, or 12 hrs/day)</span>
+          </div>
+          <div class="form-group">
+            <label for="w-days">How Long (Number of Days) *</label>
+            <input id="w-days" type="number" step="1" min="1" max="365" value="1" required />
+          </div>
+          <div class="form-group">
+            <label for="w-notes">Notes / Skills (optional)</label>
+            <input id="w-notes" type="text" placeholder="e.g. Can drive tractor or help with harvesting" />
+          </div>
+          <button type="submit" class="btn btn-primary btn-lg" id="w-submit-btn">Join Job &amp; Send Hours</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Open Jobs Available</h2>
+        <div id="w-open-jobs-wrap" class="table-wrap"><div class="empty-state">Loading open jobs...</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: MY JOINED JOBS -->
+  <div id="w-tab-my" class="tab-panel">
+    <div class="card">
+      <h2 class="card-title">My Joined Jobs &amp; Submitted Hours</h2>
+      <div id="w-my-jobs-wrap" class="table-wrap"><div class="empty-state">Loading your jobs...</div></div>
+    </div>
+  </div>
+
+  <!-- TAB 3: BUY FARM STUFF (CUSTOMER) -->
+  <div id="w-tab-shop" class="tab-panel">
+    <div class="grid-2" style="grid-template-columns:1.25fr 0.85fr;align-items:start;">
+      <div class="card">
+        <h2 class="card-title">Buy Farm Supplies &amp; Equipment</h2>
+        <div id="w-shop-items-wrap" class="table-wrap"><div class="empty-state">Loading items...</div></div>
+      </div>
+      <div class="card">
+        <h2 class="card-title">My Orders</h2>
+        <div id="w-shop-orders-wrap"><div class="empty-state">Loading your orders...</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/worker.js') }}"></script>
+{% endblock %}

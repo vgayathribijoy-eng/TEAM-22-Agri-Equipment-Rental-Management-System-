@@ -37,6 +37,10 @@
             <strong>Customer (Farmer)</strong>
             Phone: <code>9826111001</code><br />Pass: <code>farmer123</code>
           </div>
+          <div class="demo-cred-card" onclick="fillLogin('9826111099','worker123')">
+            <strong>Worker (Also Customer)</strong>
+            Phone: <code>9826111099</code><br />Pass: <code>worker123</code>
+          </div>
           <div class="demo-cred-card" onclick="fillLogin('admin','admin123')">
             <strong>Admin (Full Access)</strong>
             User: <code>admin</code><br />Pass: <code>admin123</code>
@@ -61,12 +65,23 @@
           <input id="signup-phone" type="tel" required placeholder="e.g. 9826543210" maxlength="13" />
         </div>
         <div class="form-group">
+          <label for="signup-email">Email ID (for receiving bills)</label>
+          <input id="signup-email" type="email" placeholder="e.g. farmer@gmail.com" />
+        </div>
+        <div class="form-group">
           <label for="signup-village">Village (गाँव)</label>
           <select id="signup-village" required>
             <option value="">Select village...</option>
           </select>
         </div>
-        <div class="form-group full">
+        <div class="form-group">
+          <label for="signup-role">Account Type</label>
+          <select id="signup-role" required>
+            <option value="customer">Farmer / Customer</option>
+            <option value="worker">Worker (Can also book &amp; buy)</option>
+          </select>
+        </div>
+        <div class="form-group">
           <label for="signup-password">Create Password</label>
           <input id="signup-password" type="password" required minlength="4" placeholder="At least 4 characters" />
           <span class="field-hint">Use your phone number and this password to log in anytime.</span>
@@ -151,7 +166,9 @@
         body: {
           name: document.getElementById("signup-name").value.trim(),
           phone: document.getElementById("signup-phone").value.trim(),
+          email: document.getElementById("signup-email").value.trim(),
           village_id: document.getElementById("signup-village").value,
+          role: document.getElementById("signup-role").value,
           password: document.getElementById("signup-password").value,
         },
       });

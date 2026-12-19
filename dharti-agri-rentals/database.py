@@ -39,8 +39,9 @@ CREATE TABLE IF NOT EXISTS users (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     username TEXT UNIQUE,
     phone TEXT NOT NULL UNIQUE,
+    email TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('customer', 'admin', 'owner')),
+    role TEXT NOT NULL CHECK (role IN ('customer', 'worker', 'admin', 'owner')),
     village_id INTEGER REFERENCES villages(id),
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
@@ -66,10 +67,7 @@ CREATE TABLE IF NOT EXISTS machines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     unit_code TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN (
-        'tractor', 'seed_drill', 'combine_harvester',
-        'straw_reaper', 'battery_sprayer', 'water_pump'
-    )),
+    category TEXT NOT NULL,
     brand_model TEXT NOT NULL DEFAULT '',
     deposit_amount REAL NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'maintenance', 'retired')),
@@ -174,6 +172,43 @@ CREATE TABLE IF NOT EXISTS sms_messages (
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS worker_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    worker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
+    job_title TEXT NOT NULL DEFAULT '',
+    work_date TEXT NOT NULL,
+    hours_per_day REAL NOT NULL CHECK (hours_per_day > 0),
+    duration_days INTEGER NOT NULL DEFAULT 1 CHECK (duration_days >= 1),
+    notes TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'joined' CHECK (status IN ('joined', 'approved', 'completed', 'cancelled')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS shop_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL DEFAULT 'supplies',
+    unit TEXT NOT NULL DEFAULT 'piece',
+    price REAL NOT NULL CHECK (price >= 0),
+    stock INTEGER NOT NULL DEFAULT 50,
+    description TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS shop_orders (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    order_code TEXT NOT NULL UNIQUE,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_id INTEGER NOT NULL REFERENCES shop_items(id),
+    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
+    unit_price REAL NOT NULL,
+    total_amount REAL NOT NULL,
+    payment_method TEXT NOT NULL DEFAULT 'COD' CHECK (payment_method IN ('UPI', 'COD')),
+    status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'delivered', 'cancelled')),
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(booking_date, end_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_machine ON bookings(machine_id, booking_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_tractor ON bookings(coupled_tractor_id, booking_date);
@@ -188,10 +223,69 @@ CREATE INDEX IF NOT EXISTS idx_sms_recipient ON sms_messages(recipient_user_id);
 """
 
 
+def _migrate_constraints(conn: sqlite3.Connection) -> None:
+    """Upgrade legacy CHECK constraints on users (add worker) and machines (custom categories)."""
+    users_sql = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
+    ).fetchone()
+    if users_sql and "'worker'" not in (users_sql["sql"] or ""):
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.executescript("""
+            BEGIN;
+            CREATE TABLE users_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                username TEXT UNIQUE,
+                phone TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                role TEXT NOT NULL CHECK (role IN ('customer', 'worker', 'admin', 'owner')),
+                village_id INTEGER REFERENCES villages(id),
+                password_hash TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            INSERT INTO users_new (id, username, phone, name, role, village_id, password_hash, created_at)
+            SELECT id, username, phone, name, role, village_id, password_hash, created_at FROM users;
+            DROP TABLE users;
+            ALTER TABLE users_new RENAME TO users;
+            COMMIT;
+        """)
+        conn.execute("PRAGMA foreign_keys = ON")
+
+    user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
+    if "email" not in user_cols:
+        conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+
+    machines_sql = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name='machines'"
+    ).fetchone()
+    if machines_sql and "CHECK (category IN" in (machines_sql["sql"] or ""):
+        conn.execute("PRAGMA foreign_keys = OFF")
+        conn.executescript("""
+            BEGIN;
+            CREATE TABLE machines_new (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                unit_code TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                category TEXT NOT NULL,
+                brand_model TEXT NOT NULL DEFAULT '',
+                deposit_amount REAL NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'maintenance', 'retired')),
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+            );
+            INSERT INTO machines_new (id, unit_code, name, category, brand_model, deposit_amount, status, notes, created_at)
+            SELECT id, unit_code, name, category, brand_model, deposit_amount, status, notes, created_at FROM machines;
+            DROP TABLE machines;
+            ALTER TABLE machines_new RENAME TO machines;
+            COMMIT;
+        """)
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def init_db() -> None:
     conn = get_connection()
     try:
         conn.executescript(SCHEMA_SQL)
+        _migrate_constraints(conn)
         conn.commit()
     finally:
         conn.close()

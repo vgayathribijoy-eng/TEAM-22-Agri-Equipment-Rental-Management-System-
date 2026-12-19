@@ -190,12 +190,45 @@ SAMPLE_CUSTOMERS = [
 ]
 
 
+def ensure_worker_and_shop_seed(conn) -> None:
+    """Idempotently seed sample worker account and farm shop items."""
+    v_row = conn.execute("SELECT id FROM villages ORDER BY id LIMIT 1").fetchone()
+    default_vid = v_row["id"] if v_row else None
+
+    if not conn.execute("SELECT 1 FROM users WHERE phone = '9826111099'").fetchone():
+        conn.execute(
+            """
+            INSERT INTO users (username, phone, name, role, village_id, password_hash)
+            VALUES ('worker', '9826111099', 'Raju Verma (Worker)', 'worker', ?, ?)
+            """,
+            (default_vid, generate_password_hash("worker123")),
+        )
+
+    shop_count = conn.execute("SELECT COUNT(*) AS cnt FROM shop_items").fetchone()["cnt"]
+    if shop_count == 0:
+        items = [
+            ("SP-NOZ", "Brass Sprayer Nozzle Set", "sprayer_parts", "set", 250, 40, "Heavy-duty dual nozzle kit for battery sprayers"),
+            ("ENG-OIL", "Tractor Engine Oil (5L)", "lubricants", "can", 1450, 25, "15W-40 diesel engine oil for tractors"),
+            ("SEED-WHT", "Certified Wheat Seeds (40 kg)", "seeds", "bag", 1600, 60, "High-yield Lokwan / Sharbati wheat seed bag"),
+            ("SEED-SOY", "Soybean Seeds JS-9560 (30 kg)", "seeds", "bag", 2400, 50, "Early-maturing soybean seed bag for Kharif"),
+            ("FERT-DAP", "DAP Fertilizer (50 kg)", "fertilizer", "bag", 1350, 45, "Di-ammonium Phosphate soil nutrient bag"),
+            ("HOSE-20", "Water Pump Delivery Pipe (20m)", "pump_parts", "roll", 1100, 20, "Flexible 2-inch PVC delivery hose for water pump"),
+            ("TOOL-KIT", "Field Mechanic Spanner & Safety Kit", "tools", "kit", 850, 30, "Gloves, safety glasses, and basic spanner set"),
+        ]
+        conn.executemany(
+            "INSERT INTO shop_items (code, name, category, unit, price, stock, description) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            items,
+        )
+    conn.commit()
+
+
 def seed_database() -> None:
     init_db()
     conn = get_connection()
     try:
         already = conn.execute("SELECT COUNT(*) AS cnt FROM villages").fetchone()["cnt"]
         if already > 0:
+            ensure_worker_and_shop_seed(conn)
             return
 
         # 1. Villages (40)
@@ -570,6 +603,7 @@ def seed_database() -> None:
             )
 
         conn.commit()
+        ensure_worker_and_shop_seed(conn)
     finally:
         conn.close()
 

@@ -18,7 +18,6 @@
       loadExpenses(),
       loadFarmers(),
       loadVillages(),
-      loadSms(),
     ]);
   }
 
@@ -247,8 +246,8 @@
   window.sendReminder = async function (customerId) {
     try {
       const res = await Dharti.api("/api/reminders/send", { method: "POST", body: { customer_id: customerId } });
-      Dharti.toast(res.message || "Hindi reminder sent!", "success");
-      await Promise.all([loadFarmers(), loadBookings(), loadSms()]);
+      Dharti.toast(res.message || "Reminder sent!", "success");
+      await Promise.all([loadFarmers(), loadBookings()]);
     } catch (err) {
       Dharti.toast(err.message, "error");
     }
@@ -258,7 +257,7 @@
     const data = await Dharti.api("/api/villages");
     document.getElementById("adm-villages-wrap").innerHTML = `<table>
       <thead><tr><th>#</th><th>Village</th><th>Tehsil</th><th class="num">Distance</th><th class="num">Registered</th><th class="num">Jobs</th><th class="num">Billed</th><th class="num">Amount Owed</th></tr></thead>
-      <tbody>
+      <tbody id="adm-villages-body">
         ${data.villages.map((v, i) => `<tr>
           <td>${i + 1}</td>
           <td><strong>${Dharti.esc(v.name)}</strong></td>
@@ -271,27 +270,6 @@
         </tr>`).join("")}
       </tbody>
     </table>`;
-  }
-
-  async function loadSms() {
-    const data = await Dharti.api("/api/sms");
-    document.getElementById("ak-sms").textContent = data.messages.length;
-    document.getElementById("ak-sms-gw").textContent = `Gateway: ${data.gateway}`;
-    document.getElementById("adm-sms-mode").textContent = `Gateway: ${data.gateway}`;
-    const wrap = document.getElementById("adm-sms-wrap");
-    if (!data.messages.length) {
-      wrap.innerHTML = `<div class="empty-state">No outgoing SMS messages logged yet.</div>`;
-      return;
-    }
-    wrap.innerHTML = data.messages.map((m) => `
-      <div class="sms-bubble">
-        <div class="sms-meta">
-          <span><strong>${Dharti.smsTypeLabel(m.message_type)}</strong> • To: <strong>${Dharti.esc(m.recipient_name)}</strong> (${Dharti.esc(m.recipient_phone)})</span>
-          <span>${Dharti.esc(m.created_at)} • <span class="badge badge-green">${Dharti.esc(m.status)} (${Dharti.esc(m.gateway)})</span></span>
-        </div>
-        <div class="hindi-text">${Dharti.esc(m.message_hindi)}</div>
-      </div>
-    `).join("");
   }
 
   // Event bindings
@@ -315,8 +293,8 @@
         },
       });
       Dharti.closeModal("adm-pay-modal");
-      Dharti.toast(res.message, "success");
-      await Promise.all([loadBookings(), loadFarmers(), loadSms()]);
+      Dharti.toast("Payment recorded.", "success");
+      await Promise.all([loadBookings(), loadFarmers()]);
     } catch (err) {
       Dharti.toast(err.message, "error");
     }
@@ -365,22 +343,34 @@
     }
   });
 
+  document.getElementById("nm-cat").addEventListener("change", (e) => {
+    const isCustom = e.target.value === "__custom__";
+    document.getElementById("nm-custom-cat-group").style.display = isCustom ? "flex" : "none";
+    document.getElementById("nm-custom-cat").required = isCustom;
+  });
+
   document.getElementById("add-machine-form").addEventListener("submit", async (e) => {
     e.preventDefault();
+    const selCat = document.getElementById("nm-cat").value;
+    const category = selCat === "__custom__"
+      ? document.getElementById("nm-custom-cat").value.trim()
+      : selCat;
     try {
-      await Dharti.api("/api/machines", {
+      const res = await Dharti.api("/api/machines", {
         method: "POST",
         body: {
           unit_code: document.getElementById("nm-code").value.trim(),
-          category: document.getElementById("nm-cat").value,
+          category: category,
           name: document.getElementById("nm-name").value.trim(),
           brand_model: document.getElementById("nm-model").value.trim(),
           deposit_amount: Number(document.getElementById("nm-dep").value || 0),
+          quantity: Number(document.getElementById("nm-qty").value || 1),
         },
       });
       Dharti.closeModal("add-machine-modal");
       document.getElementById("add-machine-form").reset();
-      Dharti.toast("New machine added to fleet.", "success");
+      document.getElementById("nm-custom-cat-group").style.display = "none";
+      Dharti.toast(`Added ${res.count || 1} machine(s) to fleet.`, "success");
       await loadFleet();
     } catch (err) {
       Dharti.toast(err.message, "error");
@@ -388,11 +378,11 @@
   });
 
   document.getElementById("btn-remind-all").addEventListener("click", async () => {
-    if (!confirm("Send a simple Hindi payment reminder SMS to ALL farmers with pending dues?")) return;
+    if (!confirm("Send a payment reminder to ALL farmers with pending dues?")) return;
     try {
       const res = await Dharti.api("/api/reminders/send", { method: "POST", body: {} });
       Dharti.toast(res.message, "success");
-      await Promise.all([loadFarmers(), loadBookings(), loadSms()]);
+      await Promise.all([loadFarmers(), loadBookings()]);
     } catch (err) {
       Dharti.toast(err.message, "error");
     }

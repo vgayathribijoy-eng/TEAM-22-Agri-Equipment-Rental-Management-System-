@@ -19,7 +19,6 @@
     <div class="kpi-card accent"><div class="kpi-label">Fleet Units</div><div class="kpi-value" id="ak-fleet">—</div><div class="kpi-sub">Tractors, drills, combines, tools</div></div>
     <div class="kpi-card"><div class="kpi-label">Operators Active</div><div class="kpi-value" id="ak-ops">—</div><div class="kpi-sub">Checked at every booking</div></div>
     <div class="kpi-card red"><div class="kpi-label">Pending Dues</div><div class="kpi-value" id="ak-dues">—</div><div class="kpi-sub">Across all farmers</div></div>
-    <div class="kpi-card green"><div class="kpi-label">Hindi SMS Sent</div><div class="kpi-value" id="ak-sms">—</div><div class="kpi-sub" id="ak-sms-gw">Auto-dispatch active</div></div>
   </div>
 
   <div class="tabs">
@@ -29,7 +28,6 @@
     <button type="button" class="tab-btn" data-tab="adm-expenses">Running Costs</button>
     <button type="button" class="tab-btn" data-tab="adm-farmers">Farmers &amp; Dues</button>
     <button type="button" class="tab-btn" data-tab="adm-villages">40 Villages</button>
-    <button type="button" class="tab-btn" data-tab="adm-sms">Hindi SMS Log</button>
   </div>
 
   <!-- BOOKINGS -->
@@ -159,19 +157,6 @@
       <div id="adm-villages-wrap" class="table-wrap"><div class="empty-state">Loading villages...</div></div>
     </div>
   </div>
-
-  <!-- SMS LOG -->
-  <div id="adm-sms" class="tab-panel">
-    <div class="card">
-      <div class="card-title">
-        <span>Outgoing Hindi SMS Log</span>
-        <span class="badge badge-green" id="adm-sms-mode">Gateway: simulator</span>
-      </div>
-      <div id="adm-sms-wrap" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="empty-state">Loading SMS log...</div>
-      </div>
-    </div>
-  </div>
 </div>
 
 <!-- RECORD PAYMENT MODAL -->
@@ -199,7 +184,7 @@
         <label for="ap-ref">Reference / Receipt Note</label>
         <input id="ap-ref" type="text" placeholder="UTR number or cash receipt note" />
       </div>
-      <button type="submit" class="btn btn-primary">Record Payment &amp; Send Hindi Receipt SMS</button>
+      <button type="submit" class="btn btn-primary">Record Payment</button>
     </form>
   </div>
 </div>
@@ -250,10 +235,6 @@
     </div>
     <form id="add-machine-form" class="form-grid">
       <div class="form-group">
-        <label for="nm-code">Unit Code *</label>
-        <input id="nm-code" type="text" required placeholder="e.g. TR-09 or BS-09" />
-      </div>
-      <div class="form-group">
         <label for="nm-cat">Category *</label>
         <select id="nm-cat" required>
           <option value="tractor">Tractor</option>
@@ -262,15 +243,28 @@
           <option value="straw_reaper">Straw Reaper</option>
           <option value="battery_sprayer">Battery Sprayer</option>
           <option value="water_pump">Water Pump</option>
+          <option value="__custom__">+ Other / Custom Category</option>
         </select>
       </div>
-      <div class="form-group full">
-        <label for="nm-name">Display Name *</label>
-        <input id="nm-name" type="text" required placeholder="e.g. Tractor 9 (John Deere 5310)" />
+      <div class="form-group" id="nm-custom-cat-group" style="display:none;">
+        <label for="nm-custom-cat">Custom Category Name *</label>
+        <input id="nm-custom-cat" type="text" placeholder="e.g. Rotavator or Thresher" />
       </div>
       <div class="form-group">
         <label for="nm-model">Brand / Model</label>
-        <input id="nm-model" type="text" placeholder="e.g. John Deere 5310" />
+        <input id="nm-model" type="text" placeholder="e.g. John Deere 5310 (same or new model)" />
+      </div>
+      <div class="form-group">
+        <label for="nm-qty">How Many Units to Add *</label>
+        <input id="nm-qty" type="number" min="1" max="20" value="1" required />
+      </div>
+      <div class="form-group">
+        <label for="nm-code">Unit Code / UID (Optional)</label>
+        <input id="nm-code" type="text" placeholder="Leave blank to auto-generate" />
+      </div>
+      <div class="form-group">
+        <label for="nm-name">Display Name (Optional)</label>
+        <input id="nm-name" type="text" placeholder="Auto-filled from category &amp; model if blank" />
       </div>
       <div class="form-group">
         <label for="nm-dep">Deposit (₹, for Small Tools)</label>

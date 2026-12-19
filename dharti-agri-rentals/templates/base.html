@@ -44,10 +44,12 @@
       <nav class="nav-links" aria-label="Main navigation">
         <a href="/" class="{% if request.path == '/' %}active{% endif %}">Home</a>
         {% if user %}
-          <a href="/availability" class="{% if request.path == '/availability' %}active{% endif %}">Live Schedule</a>
-          {% if user.role in ('customer', 'admin') %}
+          {% if user.role in ('worker', 'admin') %}
+            <a href="/worker" class="{% if request.path == '/worker' %}active{% endif %}">Worker Dashboard</a>
+          {% endif %}
+          {% if user.role in ('customer', 'worker', 'admin') %}
             <a href="/customer" class="{% if request.path == '/customer' %}active{% endif %}">
-              {% if user.role == 'customer' %}Book &amp; My Bills{% else %}Customer View{% endif %}
+              {% if user.role in ('customer', 'worker') %}Book &amp; My Bills{% else %}Customer View{% endif %}
             </a>
           {% endif %}
           {% if user.role == 'admin' %}

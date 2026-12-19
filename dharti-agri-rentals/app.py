@@ -28,10 +28,10 @@ from booking_engine import (
     check_slot_options,
     determine_season,
     generate_booking_code,
-    get_day_availability_board,
     time_to_minutes,
 )
 from database import get_connection
+from email_service import build_bill_email_body, send_bill_email
 from seed_data import seed_database
 from sms_service import (
     build_booking_confirmation_hindi,
@@ -84,7 +84,7 @@ def current_user():
         return None
     row = get_db().execute(
         """
-        SELECT u.id, u.username, u.phone, u.name, u.role, u.village_id,
+        SELECT u.id, u.username, u.phone, u.email, u.name, u.role, u.village_id,
                v.name AS village_name, u.created_at
         FROM users u
         LEFT JOIN villages v ON v.id = u.village_id
@@ -209,6 +209,8 @@ def home_for_role(role: str):
         return redirect(url_for("admin_page"))
     if role == "owner":
         return redirect(url_for("owner_page"))
+    if role == "worker":
+        return redirect(url_for("worker_page"))
     return redirect(url_for("customer_page"))
 
 
@@ -225,16 +227,16 @@ def login_page():
     return render_template("login.html", user=user)
 
 
-@app.route("/availability")
-@login_required
-def availability_page():
-    return render_template("availability.html", user=g.user)
-
-
 @app.route("/customer")
-@roles_required("customer", "admin")
+@roles_required("customer", "worker", "admin")
 def customer_page():
     return render_template("customer.html", user=g.user)
+
+
+@app.route("/worker")
+@roles_required("worker", "admin")
+def worker_page():
+    return render_template("worker.html", user=g.user)
 
 
 @app.route("/admin")
@@ -252,7 +254,7 @@ def owner_page():
 @app.route("/bill/<int:customer_id>")
 @login_required
 def bill_page(customer_id: int):
-    if g.user["role"] == "customer" and g.user["id"] != customer_id:
+    if g.user["role"] in ("customer", "worker") and g.user["id"] != customer_id:
         abort(403)
     return render_template("bill.html", user=g.user, customer_id=customer_id)
 
@@ -266,8 +268,12 @@ def api_register():
     data = request.get_json(silent=True) or {}
     name = str(data.get("name", "")).strip()
     phone = normalize_phone(data.get("phone", ""))
+    email = str(data.get("email", "")).strip()
     password = str(data.get("password", ""))
     village_id = data.get("village_id")
+    role = str(data.get("role", "customer")).strip().lower()
+    if role not in ("customer", "worker"):
+        role = "customer"
 
     if len(name) < 2:
         return jsonify({"error": "Please enter your full name."}), 400
@@ -288,15 +294,16 @@ def api_register():
 
     cur = db.execute(
         """
-        INSERT INTO users (username, phone, name, role, village_id, password_hash)
-        VALUES (NULL, ?, ?, 'customer', ?, ?)
+        INSERT INTO users (username, phone, email, name, role, village_id, password_hash)
+        VALUES (NULL, ?, ?, ?, ?, ?, ?)
         """,
-        (phone, name, int(village_id), generate_password_hash(password)),
+        (phone, email, name, role, int(village_id), generate_password_hash(password)),
     )
     db.commit()
     session["user_id"] = cur.lastrowid
     user = current_user()
-    return jsonify({"user": user, "redirect": "/customer"}), 201
+    redirect_to = "/worker" if role == "worker" else "/customer"
+    return jsonify({"user": user, "redirect": redirect_to}), 201
 
 
 @app.post("/api/auth/login")
@@ -324,7 +331,7 @@ def api_login():
 
     session["user_id"] = row["id"]
     user = current_user()
-    redirects = {"customer": "/customer", "admin": "/admin", "owner": "/owner"}
+    redirects = {"customer": "/customer", "worker": "/worker", "admin": "/admin", "owner": "/owner"}
     return jsonify({"user": user, "redirect": redirects.get(user["role"], "/")})
 
 
@@ -371,19 +378,6 @@ def api_meta():
     })
 
 
-@app.get("/api/availability")
-@login_required
-def api_availability_board():
-    target_date = request.args.get("date") or date.today().isoformat()
-    try:
-        datetime.strptime(target_date, "%Y-%m-%d")
-    except ValueError:
-        return jsonify({"error": "Invalid date format. Use YYYY-MM-DD."}), 400
-    service_code = request.args.get("service_code") or None
-    board = get_day_availability_board(get_db(), target_date, service_code)
-    return jsonify(board)
-
-
 @app.post("/api/availability/check")
 @login_required
 def api_availability_check():
@@ -398,6 +392,8 @@ def api_availability_check():
     except (ValueError, TypeError):
         return jsonify({"error": "Quantity (hours, acres, or days) must be greater than zero."}), 400
 
+    days_val = data.get("days")
+    hours_val = data.get("hours")
     req_hours = data.get("requested_hours")
     pref_machine = data.get("machine_id") or None
     pref_tool_cat = data.get("tool_category") or None
@@ -421,6 +417,8 @@ def api_availability_check():
         booking_date=booking_date,
         start_time=start_time,
         quantity=quantity,
+        days=float(days_val) if days_val is not None and days_val != "" else None,
+        hours=float(hours_val) if hours_val is not None and hours_val != "" else None,
         requested_hours=float(req_hours) if req_hours else None,
         preferred_machine_id=int(pref_machine) if pref_machine else None,
         preferred_tool_category=pref_tool_cat,
@@ -429,7 +427,7 @@ def api_availability_check():
     res["upi_id"] = DHARTI_UPI_ID
     res["upi_link"] = make_upi_link(res["pricing"]["total_amount"], f"Dharti {service['name_en']} {booking_date}")
     # Strip operator phone numbers from unauthenticated availability preview
-    if not current_user() or current_user()["role"] == "customer":
+    if not current_user() or current_user()["role"] in ("customer", "worker"):
         for op in res.get("free_operators", []):
             op.pop("phone", None)
             op.pop("daily_wage", None)
@@ -449,7 +447,7 @@ def api_list_bookings():
     params = []
     clauses = []
 
-    if g.user["role"] == "customer":
+    if g.user["role"] in ("customer", "worker"):
         clauses.append("b.customer_id = ?")
         params.append(g.user["id"])
     else:
@@ -521,6 +519,8 @@ def api_create_booking():
     pref_machine_id = data.get("machine_id") or None
     pref_operator_id = data.get("operator_id") or None
     req_hours = data.get("requested_hours") or None
+    days_val = data.get("days")
+    hours_val = data.get("hours")
 
     if payment_method not in ("UPI", "COD"):
         return jsonify({"error": "Payment method must be UPI or COD."}), 400
@@ -565,6 +565,10 @@ def api_create_booking():
         if cust_row:
             customer_id = cust_row["id"]
 
+    booking_email = str(data.get("email", "")).strip()
+    if booking_email and "@" in booking_email:
+        db.execute("UPDATE users SET email = ? WHERE id = ?", (booking_email, customer_id))
+
     # Atomic check-and-insert to prevent double booking of machine, tractor, or operator
     try:
         db.execute("BEGIN IMMEDIATE")
@@ -574,6 +578,8 @@ def api_create_booking():
             booking_date=booking_date,
             start_time=start_time,
             quantity=quantity,
+            days=float(days_val) if days_val is not None and days_val != "" else None,
+            hours=float(hours_val) if hours_val is not None and hours_val != "" else None,
             requested_hours=float(req_hours) if req_hours else None,
             preferred_machine_id=int(pref_machine_id) if pref_machine_id else None,
             preferred_tool_category=tool_category,
@@ -600,9 +606,10 @@ def api_create_booking():
                 upi_ref = f"UPI{datetime.now().strftime('%y%m%d%H%M%S')}"
 
         unit = pricing["billing_unit"]
-        hours_logged = quantity if unit == "hour" else (check["duration_hours"] if unit == "acre" else 0.0)
-        acres_logged = quantity if unit == "acre" else land_acres
-        days_logged = quantity if unit == "day" else 0.0
+        eff_qty = pricing["quantity"]
+        days_logged = pricing["days"]
+        hours_logged = eff_qty if unit == "hour" else round(days_logged * check["duration_hours"], 2) if unit == "acre" else pricing["hours"]
+        acres_logged = eff_qty if unit == "acre" else land_acres
         now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         cur = db.execute(
@@ -636,7 +643,7 @@ def api_create_booking():
                 check["end_time"],
                 check["duration_hours"],
                 unit,
-                quantity,
+                eff_qty,
                 hours_logged,
                 acres_logged,
                 days_logged,
@@ -664,16 +671,6 @@ def api_create_booking():
             )
 
         full_booking = fetch_full_booking(db, booking_id)
-        hindi_msg = build_booking_confirmation_hindi(full_booking)
-        sms_record = dispatch_hindi_sms(
-            db,
-            phone=farmer_phone,
-            name=farmer_name,
-            message_hindi=hindi_msg,
-            message_type="booking_confirmation",
-            booking_id=booking_id,
-            recipient_user_id=customer_id,
-        )
         db.commit()
     except Exception:
         db.rollback()
@@ -682,8 +679,7 @@ def api_create_booking():
     full_booking["upi_link"] = make_upi_link(full_booking["due_amount"] or full_booking["total_amount"], f"Dharti {booking_code}")
     return jsonify({
         "booking": full_booking,
-        "sms": sms_record,
-        "message": "Booking confirmed! Simple Hindi confirmation SMS sent to your phone.",
+        "message": "Booking confirmed!",
     }), 201
 
 
@@ -783,7 +779,7 @@ def api_cancel_booking(booking_id: int):
     existing = db.execute("SELECT * FROM bookings WHERE id = ?", (booking_id,)).fetchone()
     if not existing:
         return jsonify({"error": "Booking not found."}), 404
-    if g.user["role"] == "customer" and existing["customer_id"] != g.user["id"]:
+    if g.user["role"] in ("customer", "worker") and existing["customer_id"] != g.user["id"]:
         return jsonify({"error": "You can only cancel your own bookings."}), 403
     if existing["status"] == "completed":
         return jsonify({"error": "Completed bookings cannot be cancelled."}), 400
@@ -800,16 +796,10 @@ def api_cancel_booking(booking_id: int):
 # Billing, Payments & Reminders API
 # ---------------------------------------------------------------------------
 
-@app.get("/api/bills/<int:customer_id>")
-@login_required
-def api_customer_bill(customer_id: int):
-    if g.user["role"] == "customer" and g.user["id"] != customer_id:
-        return jsonify({"error": "Access denied."}), 403
-
-    db = get_db()
+def _build_bill_payload(db, customer_id: int) -> dict | None:
     cust = db.execute(
         """
-        SELECT u.id, u.name, u.phone, u.role, v.name AS village_name, v.tehsil
+        SELECT u.id, u.name, u.phone, u.email, u.role, v.name AS village_name, v.tehsil
         FROM users u
         LEFT JOIN villages v ON v.id = u.village_id
         WHERE u.id = ?
@@ -817,7 +807,7 @@ def api_customer_bill(customer_id: int):
         (customer_id,),
     ).fetchone()
     if not cust:
-        return jsonify({"error": "Farmer account not found."}), 404
+        return None
 
     rows = db.execute(
         """
@@ -840,6 +830,7 @@ def api_customer_bill(customer_id: int):
     ).fetchall()
 
     items = []
+    total_subtotal = 0.0
     total_billed = 0.0
     total_paid = 0.0
     total_deposit = 0.0
@@ -857,6 +848,7 @@ def api_customer_bill(customer_id: int):
         d["upi_link"] = make_upi_link(due, f"Dharti {d['booking_code']}") if due > 0 else ""
         items.append(d)
 
+        total_subtotal += float(d["subtotal"])
         total_billed += float(d["total_amount"])
         total_paid += float(d["paid_amount"])
         total_deposit += float(d["deposit_amount"])
@@ -895,7 +887,7 @@ def api_customer_bill(customer_id: int):
             "message_hi": build_payment_reminder_hindi(cust["name"], balance_due, unpaid_count, DHARTI_UPI_ID),
         }
 
-    return jsonify({
+    return {
         "customer": dict(cust),
         "upi_id": DHARTI_UPI_ID,
         "upi_link": make_upi_link(balance_due, f"Dharti Bill {cust['phone']}") if balance_due > 0 else "",
@@ -906,6 +898,7 @@ def api_customer_bill(customer_id: int):
             "total_hours": round(total_hours, 2),
             "total_days": round(total_days, 2),
             "total_deposit": round(total_deposit, 2),
+            "total_subtotal": round(total_subtotal, 2),
             "total_billed": round(total_billed, 2),
             "total_paid": round(total_paid, 2),
             "balance_due": balance_due,
@@ -914,7 +907,49 @@ def api_customer_bill(customer_id: int):
         "items": items,
         "payments": payments,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M"),
-    })
+    }
+
+
+@app.get("/api/bills/<int:customer_id>")
+@login_required
+def api_customer_bill(customer_id: int):
+    if g.user["role"] in ("customer", "worker") and g.user["id"] != customer_id:
+        return jsonify({"error": "Access denied."}), 403
+    payload = _build_bill_payload(get_db(), customer_id)
+    if not payload:
+        return jsonify({"error": "Farmer account not found."}), 404
+    return jsonify(payload)
+
+
+@app.post("/api/bills/<int:customer_id>/send-email")
+@login_required
+def api_send_bill_email(customer_id: int):
+    if g.user["role"] in ("customer", "worker") and g.user["id"] != customer_id:
+        return jsonify({"error": "Access denied."}), 403
+    db = get_db()
+    data = request.get_json(silent=True) or {}
+    email_override = str(data.get("email", "")).strip()
+    if email_override:
+        if "@" not in email_override or "." not in email_override:
+            return jsonify({"error": "Please enter a valid email address."}), 400
+        db.execute("UPDATE users SET email = ? WHERE id = ?", (email_override, customer_id))
+        db.commit()
+
+    bill = _build_bill_payload(db, customer_id)
+    if not bill:
+        return jsonify({"error": "Farmer account not found."}), 404
+
+    recipient = email_override or (bill["customer"].get("email") or "").strip()
+    if not recipient or "@" not in recipient:
+        return jsonify({"error": "Please enter an Email ID to send the bill."}), 400
+
+    subject, body = build_bill_email_body(bill)
+    res = send_bill_email(recipient, subject, body)
+    if res["status"] == "FAILED":
+        return jsonify({"error": f"Email delivery failed: {res['error']}", "result": res}), 502
+
+    note = "Bill sent via SMTP!" if res["status"] == "SENT" else "Bill email simulated (add SMTP settings in .env to send live)."
+    return jsonify({"result": res, "message": f"{note} ({recipient})"})
 
 
 @app.post("/api/bookings/<int:booking_id>/pay")
@@ -926,7 +961,7 @@ def api_pay_booking(booking_id: int):
     if not b:
         return jsonify({"error": "Booking not found."}), 404
 
-    if g.user["role"] == "customer" and b["customer_id"] != g.user["id"]:
+    if g.user["role"] in ("customer", "worker") and b["customer_id"] != g.user["id"]:
         return jsonify({"error": "Access denied."}), 403
 
     due = round(max(0.0, float(b["total_amount"]) - float(b["paid_amount"])), 2)
@@ -936,8 +971,8 @@ def api_pay_booking(booking_id: int):
     method = str(data.get("method", "UPI")).upper().strip()
     if method not in ("UPI", "COD"):
         return jsonify({"error": "Payment method must be UPI or COD."}), 400
-    if g.user["role"] == "customer" and method != "UPI":
-        return jsonify({"error": "Customers can pay pending bills online via UPI. For cash (COD), our admin will mark it received."}), 400
+    if g.user["role"] in ("customer", "worker") and method != "UPI":
+        return jsonify({"error": "Online users can pay pending bills via UPI. For cash (COD), our admin will mark it received."}), 400
 
     try:
         amount = float(data.get("amount", due))
@@ -1089,36 +1124,91 @@ def api_list_machines():
     return jsonify({"machines": [dict(r) for r in rows]})
 
 
+def _generate_machine_code(db, category: str) -> str:
+    prefix_map = {
+        "tractor": "TR",
+        "seed_drill": "SD",
+        "combine_harvester": "CH",
+        "straw_reaper": "SR",
+        "battery_sprayer": "BS",
+        "water_pump": "WP",
+    }
+    clean_cat = re.sub(r"[^a-zA-Z0-9]+", "_", category.strip().lower()).strip("_")
+    prefix = prefix_map.get(clean_cat)
+    if not prefix:
+        parts = [p[0].upper() for p in clean_cat.split("_") if p]
+        prefix = "".join(parts[:3]) if len(parts) >= 2 else (clean_cat[:3].upper() or "EQ")
+
+    rows = db.execute("SELECT unit_code FROM machines WHERE unit_code LIKE ?", (f"{prefix}-%",)).fetchall()
+    max_num = 0
+    for r in rows:
+        m = re.match(rf"^{re.escape(prefix)}-(\d+)$", r["unit_code"])
+        if m:
+            max_num = max(max_num, int(m.group(1)))
+    seq = max_num + 1
+    code = f"{prefix}-{seq:02d}"
+    while db.execute("SELECT 1 FROM machines WHERE unit_code = ?", (code,)).fetchone():
+        seq += 1
+        code = f"{prefix}-{seq:02d}"
+    return code
+
+
 @app.post("/api/machines")
 @roles_required("admin")
 def api_add_machine():
     data = request.get_json(silent=True) or {}
-    unit_code = str(data.get("unit_code", "")).strip().upper()
-    name = str(data.get("name", "")).strip()
-    category = str(data.get("category", "")).strip()
-    if not unit_code or not name or category not in (
-        "tractor", "seed_drill", "combine_harvester", "straw_reaper", "battery_sprayer", "water_pump"
-    ):
-        return jsonify({"error": "Valid unit code, name, and category are required."}), 400
+    raw_cat = str(data.get("category", "")).strip().lower()
+    category = re.sub(r"[^a-z0-9]+", "_", raw_cat).strip("_")
+    if not category:
+        return jsonify({"error": "Category is required."}), 400
+
+    brand_model = str(data.get("brand_model", "")).strip()
+    base_name = str(data.get("name", "")).strip()
+    custom_code = str(data.get("unit_code", "")).strip().upper()
+    deposit_amount = max(0.0, float(data.get("deposit_amount", 0) or 0))
+    status = data.get("status", "active")
+    if status not in ("active", "maintenance", "retired"):
+        status = "active"
+    notes = str(data.get("notes", "")).strip()
+    try:
+        qty = max(1, min(20, int(data.get("quantity", 1) or 1)))
+    except (ValueError, TypeError):
+        qty = 1
+
     db = get_db()
-    if db.execute("SELECT 1 FROM machines WHERE unit_code = ?", (unit_code,)).fetchone():
-        return jsonify({"error": f"Machine code {unit_code} already exists."}), 409
-    cur = db.execute(
-        """
-        INSERT INTO machines (unit_code, name, category, brand_model, deposit_amount, status, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            unit_code, name, category,
-            str(data.get("brand_model", "")).strip(),
-            float(data.get("deposit_amount", 0) or 0),
-            data.get("status", "active"),
-            str(data.get("notes", "")).strip(),
-        ),
-    )
+    if custom_code and qty == 1 and db.execute("SELECT 1 FROM machines WHERE unit_code = ?", (custom_code,)).fetchone():
+        return jsonify({"error": f"Machine code {custom_code} already exists."}), 409
+
+    created = []
+    cat_label = category.replace("_", " ").title()
+    for idx in range(qty):
+        if custom_code and qty == 1:
+            unit_code = custom_code
+        elif custom_code and qty > 1:
+            unit_code = f"{custom_code}-{idx + 1:02d}"
+            while db.execute("SELECT 1 FROM machines WHERE unit_code = ?", (unit_code,)).fetchone():
+                unit_code = _generate_machine_code(db, category)
+        else:
+            unit_code = _generate_machine_code(db, category)
+
+        display_name = base_name
+        if not display_name:
+            display_name = f"{cat_label} ({brand_model}) {unit_code}" if brand_model else f"{cat_label} {unit_code}"
+        elif qty > 1:
+            display_name = f"{base_name} ({unit_code})"
+
+        cur = db.execute(
+            """
+            INSERT INTO machines (unit_code, name, category, brand_model, deposit_amount, status, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (unit_code, display_name, category, brand_model, deposit_amount, status, notes),
+        )
+        row = db.execute("SELECT * FROM machines WHERE id = ?", (cur.lastrowid,)).fetchone()
+        created.append(dict(row))
+
     db.commit()
-    row = db.execute("SELECT * FROM machines WHERE id = ?", (cur.lastrowid,)).fetchone()
-    return jsonify({"machine": dict(row)}), 201
+    return jsonify({"machine": created[0], "machines": created, "count": len(created)}), 201
 
 
 @app.patch("/api/machines/<int:machine_id>")
@@ -1340,6 +1430,199 @@ def api_list_sms():
             "SELECT * FROM sms_messages ORDER BY created_at DESC, id DESC LIMIT 150"
         ).fetchall()
     return jsonify({"messages": [dict(r) for r in rows], "gateway": sms_gateway_mode()})
+
+
+# ---------------------------------------------------------------------------
+# Worker Jobs & Farm Shop API
+# ---------------------------------------------------------------------------
+
+@app.get("/api/worker/dashboard")
+@roles_required("worker", "admin")
+def api_worker_dashboard():
+    db = get_db()
+    open_jobs = [
+        dict(r) for r in db.execute(
+            """
+            SELECT b.id, b.booking_code, b.booking_date, b.end_date, b.start_time, b.end_time,
+                   b.crop, b.land_acres, b.status, b.field_notes,
+                   v.name AS village_name,
+                   st.name_en AS service_name_en,
+                   m.unit_code
+            FROM bookings b
+            JOIN villages v ON v.id = b.village_id
+            JOIN service_types st ON st.id = b.service_type_id
+            JOIN machines m ON m.id = b.machine_id
+            WHERE b.status IN ('confirmed', 'in_progress')
+            ORDER BY b.booking_date ASC, b.start_time ASC
+            LIMIT 60
+            """
+        ).fetchall()
+    ]
+    my_jobs = [
+        dict(r) for r in db.execute(
+            """
+            SELECT wj.*, b.booking_code, v.name AS village_name, st.name_en AS service_name_en
+            FROM worker_jobs wj
+            LEFT JOIN bookings b ON b.id = wj.booking_id
+            LEFT JOIN villages v ON v.id = b.village_id
+            LEFT JOIN service_types st ON st.id = b.service_type_id
+            WHERE wj.worker_id = ?
+            ORDER BY wj.created_at DESC, wj.id DESC
+            """,
+            (g.user["id"],),
+        ).fetchall()
+    ]
+    shop_items = [
+        dict(r) for r in db.execute("SELECT * FROM shop_items ORDER BY category, name").fetchall()
+    ]
+    my_orders = [
+        dict(r) for r in db.execute(
+            """
+            SELECT o.*, i.name AS item_name, i.unit AS item_unit, i.code AS item_code
+            FROM shop_orders o
+            JOIN shop_items i ON i.id = o.item_id
+            WHERE o.user_id = ?
+            ORDER BY o.created_at DESC, o.id DESC
+            """,
+            (g.user["id"],),
+        ).fetchall()
+    ]
+    return jsonify({
+        "today": date.today().isoformat(),
+        "open_jobs": open_jobs,
+        "my_jobs": my_jobs,
+        "shop_items": shop_items,
+        "my_orders": my_orders,
+    })
+
+
+@app.post("/api/worker/join")
+@roles_required("worker", "admin")
+def api_worker_join():
+    data = request.get_json(silent=True) or {}
+    booking_id = data.get("booking_id") or None
+    work_date = str(data.get("work_date") or date.today().isoformat()).strip()
+    notes = str(data.get("notes", "")).strip()
+    job_title = str(data.get("job_title", "")).strip()
+
+    try:
+        datetime.strptime(work_date, "%Y-%m-%d")
+        hours_per_day = float(data.get("hours_per_day", 0))
+        duration_days = int(data.get("duration_days", 1))
+        if hours_per_day <= 0 or hours_per_day > 24:
+            raise ValueError("Hours per day must be between 0.5 and 24.")
+        if duration_days < 1 or duration_days > 365:
+            raise ValueError("Duration days must be at least 1.")
+    except (ValueError, TypeError) as exc:
+        return jsonify({"error": f"Invalid shift details: {exc}"}), 400
+
+    db = get_db()
+    if booking_id:
+        b = db.execute(
+            """
+            SELECT b.id, b.booking_code, st.name_en, v.name AS village_name
+            FROM bookings b
+            JOIN service_types st ON st.id = b.service_type_id
+            JOIN villages v ON v.id = b.village_id
+            WHERE b.id = ? AND b.status != 'cancelled'
+            """,
+            (int(booking_id),),
+        ).fetchone()
+        if not b:
+            return jsonify({"error": "Selected job was not found or is cancelled."}), 404
+        if not job_title:
+            job_title = f"{b['booking_code']} — {b['name_en']} ({b['village_name']})"
+    elif not job_title:
+        job_title = "General Farm / Machine Work"
+
+    cur = db.execute(
+        """
+        INSERT INTO worker_jobs (worker_id, booking_id, job_title, work_date, hours_per_day, duration_days, notes, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'joined')
+        """,
+        (g.user["id"], int(booking_id) if booking_id else None, job_title, work_date, hours_per_day, duration_days, notes),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM worker_jobs WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return jsonify({"job": dict(row), "message": "Joined job! Your day, hours/day, and duration have been submitted."}), 201
+
+
+@app.post("/api/worker/jobs/<int:job_id>/cancel")
+@roles_required("worker", "admin")
+def api_worker_cancel_job(job_id: int):
+    db = get_db()
+    row = db.execute("SELECT * FROM worker_jobs WHERE id = ?", (job_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Work entry not found."}), 404
+    if g.user["role"] == "worker" and row["worker_id"] != g.user["id"]:
+        return jsonify({"error": "Access denied."}), 403
+    db.execute("UPDATE worker_jobs SET status = 'cancelled' WHERE id = ?", (job_id,))
+    db.commit()
+    return jsonify({"ok": True})
+
+
+@app.get("/api/shop/items")
+@login_required
+def api_shop_items():
+    db = get_db()
+    items = [dict(r) for r in db.execute("SELECT * FROM shop_items ORDER BY category, name").fetchall()]
+    orders = [
+        dict(r) for r in db.execute(
+            """
+            SELECT o.*, i.name AS item_name, i.unit AS item_unit, i.code AS item_code
+            FROM shop_orders o
+            JOIN shop_items i ON i.id = o.item_id
+            WHERE o.user_id = ?
+            ORDER BY o.created_at DESC, o.id DESC
+            """,
+            (g.user["id"],),
+        ).fetchall()
+    ]
+    return jsonify({"items": items, "orders": orders})
+
+
+@app.post("/api/shop/orders")
+@login_required
+def api_shop_create_order():
+    data = request.get_json(silent=True) or {}
+    item_id = data.get("item_id")
+    payment_method = str(data.get("payment_method", "COD")).upper().strip()
+    if payment_method not in ("UPI", "COD"):
+        return jsonify({"error": "Payment method must be UPI or COD."}), 400
+    try:
+        qty = int(data.get("quantity", 1))
+        if qty < 1:
+            raise ValueError
+    except (ValueError, TypeError):
+        return jsonify({"error": "Quantity must be at least 1."}), 400
+
+    db = get_db()
+    item = db.execute("SELECT * FROM shop_items WHERE id = ?", (int(item_id),)).fetchone() if item_id else None
+    if not item:
+        return jsonify({"error": "Item not found."}), 404
+    if item["stock"] < qty:
+        return jsonify({"error": f"Only {item['stock']} {item['unit']}(s) in stock."}), 400
+
+    total = round(float(item["price"]) * qty, 2)
+    order_code = f"ORD-{datetime.now().strftime('%y%m%d%H%M%S')}-{g.user['id']}"
+    cur = db.execute(
+        """
+        INSERT INTO shop_orders (order_code, user_id, item_id, quantity, unit_price, total_amount, payment_method, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed')
+        """,
+        (order_code, g.user["id"], item["id"], qty, item["price"], total, payment_method),
+    )
+    db.execute("UPDATE shop_items SET stock = stock - ? WHERE id = ?", (qty, item["id"]))
+    db.commit()
+    order = db.execute(
+        """
+        SELECT o.*, i.name AS item_name, i.unit AS item_unit, i.code AS item_code
+        FROM shop_orders o JOIN shop_items i ON i.id = o.item_id
+        WHERE o.id = ?
+        """,
+        (cur.lastrowid,),
+    ).fetchone()
+    return jsonify({"order": dict(order), "message": f"Order {order_code} placed for {item['name']} (₹{total:,.0f})!"}), 201
 
 
 # ---------------------------------------------------------------------------

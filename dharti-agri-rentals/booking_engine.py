@@ -248,6 +248,8 @@ def check_slot_options(
     booking_date: str,
     start_time: str,
     quantity: float,
+    days: float | None = None,
+    hours: float | None = None,
     requested_hours: float | None = None,
     preferred_machine_id: int | None = None,
     preferred_tool_category: str | None = None,
@@ -257,18 +259,75 @@ def check_slot_options(
     """Evaluate exact availability of machine, coupled tractor, and operator for a booking request."""
     unit = service_row["pricing_unit"]
     service_code = service_row["code"]
-    duration_hours = estimate_duration_hours(service_row, quantity, requested_hours)
+
+    num_days = float(days) if days is not None else (float(quantity) if unit == "day" else 1.0)
+    num_hours = float(hours) if hours is not None else (float(quantity) if unit == "hour" else 0.0)
 
     if unit == "day":
-        end_date = compute_end_date(booking_date, quantity)
+        num_days = max(0.0, num_days)
+        num_hours = max(0.0, num_hours)
+        effective_qty = round(num_days + (num_hours / 24.0), 2)
+        if effective_qty <= 0:
+            effective_qty = max(0.25, float(quantity))
+        span_days = max(1, int(math.ceil(effective_qty)))
+        end_date = compute_end_date(booking_date, span_days)
+        duration_hours = round(num_days * (WORK_END_HOUR - WORK_START_HOUR) + num_hours, 2) or float(WORK_END_HOUR - WORK_START_HOUR)
         eff_start = "06:00"
         eff_end = "20:00"
-    else:
-        end_date = booking_date
+    elif unit == "hour":
+        num_days = max(1.0, num_days)
+        num_hours = max(0.5, num_hours if num_hours > 0 else float(quantity))
+        effective_qty = round(num_days * num_hours, 2)
+        duration_hours = num_hours
+        end_date = compute_end_date(booking_date, int(math.ceil(num_days)))
         eff_start = start_time or "07:00"
         start_min_check = time_to_minutes(eff_start)
         end_min_check = start_min_check + int(round(duration_hours * 60))
         if start_min_check < WORK_START_HOUR * 60 or end_min_check > WORK_END_HOUR * 60:
+            rate = float(service_row["rate"])
+            subtotal = round(rate * effective_qty, 2)
+            deposit = float(service_row["deposit_amount"] or 0)
+            return {
+                "available": False,
+                "reason": f"Daily hours ({eff_start} + {duration_hours}h) must fall within operating hours ({WORK_START_HOUR:02d}:00 to {WORK_END_HOUR:02d}:00).",
+                "end_date": end_date,
+                "start_time": eff_start,
+                "end_time": minutes_to_time(min(end_min_check, 23 * 60 + 59)),
+                "duration_hours": duration_hours,
+                "days": num_days,
+                "hours": num_hours,
+                "free_machines": [],
+                "free_tractors": [],
+                "free_operators": [],
+                "pricing": {
+                    "billing_unit": unit,
+                    "quantity": effective_qty,
+                    "days": num_days,
+                    "hours": num_hours,
+                    "rate": rate,
+                    "subtotal": subtotal,
+                    "deposit_amount": deposit,
+                    "total_amount": round(subtotal + deposit, 2),
+                },
+            }
+        eff_end = minutes_to_time(end_min_check)
+    else:
+        # Acre-based
+        num_days = max(1.0, num_days)
+        effective_qty = float(quantity)
+        if num_hours > 0:
+            duration_hours = num_hours
+        else:
+            duration_hours = estimate_duration_hours(service_row, effective_qty, requested_hours)
+            num_hours = duration_hours
+        end_date = compute_end_date(booking_date, int(math.ceil(num_days)))
+        eff_start = start_time or "07:00"
+        start_min_check = time_to_minutes(eff_start)
+        end_min_check = start_min_check + int(round(duration_hours * 60))
+        if start_min_check < WORK_START_HOUR * 60 or end_min_check > WORK_END_HOUR * 60:
+            rate = float(service_row["rate"])
+            subtotal = round(rate * effective_qty, 2)
+            deposit = float(service_row["deposit_amount"] or 0)
             return {
                 "available": False,
                 "reason": f"Bookings must fall within operating hours ({WORK_START_HOUR:02d}:00 to {WORK_END_HOUR:02d}:00).",
@@ -276,9 +335,21 @@ def check_slot_options(
                 "start_time": eff_start,
                 "end_time": minutes_to_time(min(end_min_check, 23 * 60 + 59)),
                 "duration_hours": duration_hours,
+                "days": num_days,
+                "hours": num_hours,
                 "free_machines": [],
                 "free_tractors": [],
                 "free_operators": [],
+                "pricing": {
+                    "billing_unit": unit,
+                    "quantity": effective_qty,
+                    "days": num_days,
+                    "hours": num_hours,
+                    "rate": rate,
+                    "subtotal": subtotal,
+                    "deposit_amount": deposit,
+                    "total_amount": round(subtotal + deposit, 2),
+                },
             }
         eff_end = minutes_to_time(end_min_check)
 
@@ -367,13 +438,14 @@ def check_slot_options(
 
     # Compute pricing preview using selected machine deposit if applicable
     rate = float(service_row["rate"])
-    subtotal = round(rate * float(quantity), 2)
+    subtotal = round(rate * float(effective_qty), 2)
     deposit = 0.0
-    if service_code == "small_tools":
-        if selected_machine:
-            deposit = float(selected_machine.get("deposit_amount") or service_row["deposit_amount"] or 500)
-        else:
-            deposit = float(service_row["deposit_amount"] or 500)
+    if selected_machine and float(selected_machine.get("deposit_amount") or 0) > 0:
+        deposit = float(selected_machine["deposit_amount"])
+    elif float(service_row["deposit_amount"] or 0) > 0:
+        deposit = float(service_row["deposit_amount"])
+    elif service_code == "small_tools":
+        deposit = 500.0
     total_amount = round(subtotal + deposit, 2)
 
     return {
@@ -384,6 +456,8 @@ def check_slot_options(
         "start_time": eff_start,
         "end_time": eff_end,
         "duration_hours": duration_hours,
+        "days": num_days,
+        "hours": num_hours,
         "free_machines": free_machines,
         "free_tractors": free_tractors,
         "free_operators": free_operators,
@@ -392,7 +466,9 @@ def check_slot_options(
         "selected_operator": selected_operator,
         "pricing": {
             "billing_unit": unit,
-            "quantity": float(quantity),
+            "quantity": float(effective_qty),
+            "days": num_days,
+            "hours": num_hours,
             "rate": rate,
             "subtotal": subtotal,
             "deposit_amount": deposit,

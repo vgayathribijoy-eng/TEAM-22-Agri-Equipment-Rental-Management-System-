@@ -3,9 +3,13 @@
 
 {% block content %}
 <div class="container-narrow">
-  <div class="flex-between mb-2 no-print">
+  <div class="flex-between mb-2 no-print" style="flex-wrap:wrap;gap:8px;">
     <a href="javascript:history.back()" class="btn btn-outline btn-sm">&larr; Back</a>
-    <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save PDF Bill</button>
+    <div class="flex gap-1" style="flex-wrap:wrap;align-items:center;">
+      <input id="bill-email-input" type="email" placeholder="Email ID to send bill" style="width:220px;" />
+      <button type="button" class="btn btn-accent btn-sm" id="btn-send-bill-email">Send Bill to Email</button>
+      <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save PDF Bill</button>
+    </div>
   </div>
 
   <div class="bill-sheet" id="bill-sheet">
@@ -21,6 +25,8 @@
     const el = document.getElementById("bill-sheet");
     try {
       const b = await Dharti.api(`/api/bills/${CUSTOMER_ID}`);
+      const emailInput = document.getElementById("bill-email-input");
+      if (emailInput && b.customer.email) emailInput.value = b.customer.email;
       const s = b.summary;
       el.innerHTML = `
         <div class="bill-header">
@@ -33,6 +39,7 @@
             <div style="font-size:0.8rem;text-transform:uppercase;color:var(--text-muted);font-weight:700;">Billed To</div>
             <div style="font-size:1.15rem;font-weight:800;">${Dharti.esc(b.customer.name)}</div>
             <div>Phone: ${Dharti.esc(b.customer.phone)}</div>
+            ${b.customer.email ? `<div>Email: ${Dharti.esc(b.customer.email)}</div>` : ""}
             <div>Village: ${Dharti.esc(b.customer.village_name || "—")} (${Dharti.esc(b.customer.tehsil || "Indore")})</div>
           </div>
         </div>
@@ -49,7 +56,7 @@
             <thead><tr>
               <th>Job #</th><th>Date</th><th>Machine &amp; Operator</th><th>Crop</th>
               <th class="num">Acres</th><th class="num">Hours</th><th class="num">Days</th>
-              <th class="num">Rate</th><th class="num">Deposit</th><th class="num">Total</th>
+              <th class="num">Rate</th><th class="num">Bill Amt</th><th class="num">Deposit</th><th class="num">Total Bill</th>
               <th class="num">Paid</th><th class="num">Due</th><th>Mode</th>
             </tr></thead>
             <tbody>
@@ -62,12 +69,13 @@
                 <td class="num">${it.hours_logged || "—"}</td>
                 <td class="num">${it.days_logged || "—"}</td>
                 <td class="num">${Dharti.inr(it.rate)}/${it.billing_unit}</td>
-                <td class="num">${it.deposit_amount > 0 ? Dharti.inr(it.deposit_amount) : "—"}</td>
+                <td class="num">${Dharti.inr(it.subtotal)}</td>
+                <td class="num">${Dharti.inr(it.deposit_amount)}</td>
                 <td class="num"><strong>${Dharti.inr(it.total_amount)}</strong></td>
                 <td class="num">${Dharti.inr(it.paid_amount)}</td>
                 <td class="num" style="color:${it.due_amount > 0 ? "var(--red)" : "var(--green)"};font-weight:700;">${Dharti.inr(it.due_amount)}</td>
                 <td>${it.payment_method}<br>${Dharti.statusBadge(it.payment_status)}</td>
-              </tr>`).join("") || `<tr><td colspan="13" class="empty-state">No jobs billed yet.</td></tr>`}
+              </tr>`).join("") || `<tr><td colspan="14" class="empty-state">No jobs billed yet.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -96,8 +104,9 @@
           </div>
           <div class="bill-totals">
             <div>Total Jobs: <strong>${s.job_count}</strong> (${s.total_acres} acres • ${s.total_hours} hrs • ${s.total_days} days)</div>
-            <div>Refundable Deposits Included: <strong>${Dharti.inr(s.total_deposit)}</strong></div>
-            <div>Total Billed: <strong>${Dharti.inr(s.total_billed)}</strong></div>
+            <div>Bill Amount (Rental): <strong>${Dharti.inr(s.total_subtotal)}</strong></div>
+            <div>Deposit Added: <strong>${Dharti.inr(s.total_deposit)}</strong></div>
+            <div>Total Bill Amount (incl. Deposit): <strong>${Dharti.inr(s.total_billed)}</strong></div>
             <div>Total Paid: <strong style="color:var(--green);">${Dharti.inr(s.total_paid)}</strong></div>
             <div class="grand">Balance Due: <span style="color:${s.balance_due > 0 ? "var(--red)" : "var(--green)"};">${Dharti.inr(s.balance_due)}</span></div>
           </div>
@@ -107,5 +116,22 @@
       el.innerHTML = `<div class="alert alert-error">${Dharti.esc(err.message)}</div>`;
     }
   })();
+
+  document.getElementById("btn-send-bill-email").addEventListener("click", async () => {
+    const btn = document.getElementById("btn-send-bill-email");
+    const email = document.getElementById("bill-email-input").value.trim();
+    btn.disabled = true;
+    try {
+      const res = await Dharti.api(`/api/bills/${CUSTOMER_ID}/send-email`, {
+        method: "POST",
+        body: { email },
+      });
+      Dharti.toast(res.message, "success");
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    } finally {
+      btn.disabled = false;
+    }
+  });
 </script>
 {% endblock %}

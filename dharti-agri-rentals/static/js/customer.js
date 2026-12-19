@@ -14,6 +14,7 @@
   const els = {
     name: document.getElementById("b-name"),
     phone: document.getElementById("b-phone"),
+    email: document.getElementById("b-email"),
     village: document.getElementById("b-village"),
     crop: document.getElementById("b-crop"),
     acres: document.getElementById("b-acres"),
@@ -23,6 +24,11 @@
     date: document.getElementById("b-date"),
     startTimeGroup: document.getElementById("start-time-group"),
     startTime: document.getElementById("b-start-time"),
+    days: document.getElementById("b-days"),
+    daysHint: document.getElementById("b-days-hint"),
+    hours: document.getElementById("b-hours"),
+    hoursHint: document.getElementById("b-hours-hint"),
+    qtyGroup: document.getElementById("qty-group"),
     qty: document.getElementById("b-qty"),
     qtyLabel: document.getElementById("b-qty-label"),
     qtyHint: document.getElementById("b-qty-hint"),
@@ -37,7 +43,6 @@
     errBox: document.getElementById("booking-error"),
     submitBtn: document.getElementById("b-submit-btn"),
     checkBody: document.getElementById("live-check-body"),
-    miniSchedule: document.getElementById("mini-schedule"),
   };
 
   function populateStartTimes() {
@@ -58,32 +63,72 @@
     return state.servicesMap[els.service.value];
   }
 
+  function syncCalculatedQty() {
+    const svc = currentService();
+    if (!svc) return;
+    const d = Math.max(0, Number(els.days.value || 0));
+    const h = Math.max(0, Number(els.hours.value || 0));
+    if (svc.pricing_unit === "hour") {
+      const effDays = Math.max(1, d);
+      const effHrs = Math.max(0.5, h || 1);
+      els.qty.value = (effDays * effHrs).toFixed(1).replace(/\.0$/, "");
+    } else if (svc.pricing_unit === "day") {
+      const eff = d + h / 24;
+      els.qty.value = Math.max(0.25, Math.round(eff * 100) / 100);
+    }
+  }
+
   function updateServiceFields() {
     const svc = currentService();
     if (!svc) return;
     if (svc.code === "small_tools") {
       els.toolCatGroup.style.display = "flex";
       els.startTimeGroup.style.display = "none";
-      els.qtyLabel.textContent = "Number of Days *";
-      els.qty.step = "1";
-      els.qty.min = "1";
-      if (Number(els.qty.value) < 1) els.qty.value = "1";
-      els.qtyHint.textContent = "₹300 / day • Refundable security deposit added (returned on tool return)";
+      els.days.min = "0";
+      if (Number(els.days.value) < 1 && Number(els.hours.value) <= 0) els.days.value = "1";
+      els.hours.min = "0";
+      els.hours.max = "23.5";
+      els.daysHint.textContent = "Full days (₹300/day)";
+      els.hoursHint.textContent = "Extra hours (pro-rata hrs/24)";
+      els.qtyLabel.textContent = "Calculated Billable Days";
+      els.qty.readOnly = true;
+      els.qty.step = "0.01";
+      els.qty.min = "0.25";
+      syncCalculatedQty();
+      els.qtyHint.textContent = "₹300 / day • Refundable security deposit added to total bill";
     } else if (svc.pricing_unit === "hour") {
       els.toolCatGroup.style.display = "none";
       els.startTimeGroup.style.display = "flex";
-      els.qtyLabel.textContent = "Hours Needed *";
+      els.days.min = "1";
+      if (Number(els.days.value) < 1) els.days.value = "1";
+      els.hours.min = "0.5";
+      els.hours.max = "14";
+      if (Number(els.hours.value) < 0.5) els.hours.value = "3";
+      els.daysHint.textContent = "Number of days";
+      els.hoursHint.textContent = "Hours per day (06:00–20:00)";
+      els.qtyLabel.textContent = "Total Hours (Days × Hrs)";
+      els.qty.readOnly = true;
       els.qty.step = "0.5";
       els.qty.min = "0.5";
+      syncCalculatedQty();
       els.qtyHint.textContent = `₹${svc.rate.toLocaleString("en-IN")} / hour (diesel + operator included)`;
     } else {
       els.toolCatGroup.style.display = "none";
       els.startTimeGroup.style.display = "flex";
+      els.days.min = "1";
+      if (Number(els.days.value) < 1) els.days.value = "1";
+      els.hours.min = "0.5";
+      els.hours.max = "14";
+      const estHrs = Math.max(1, Math.ceil((Number(els.acres.value || 3) * (svc.default_hours_per_unit || 0.75)) * 2) / 2);
+      if (Number(els.hours.value) <= 0) els.hours.value = String(estHrs);
+      els.daysHint.textContent = "Number of days";
+      els.hoursHint.textContent = "Working hours per day";
       els.qtyLabel.textContent = "Acres to Cover *";
+      els.qty.readOnly = false;
       els.qty.step = "0.5";
       els.qty.min = "0.5";
       els.qty.value = els.acres.value || "3";
-      els.qtyHint.textContent = `₹${svc.rate.toLocaleString("en-IN")} / acre • Time slot auto-estimated`;
+      els.qtyHint.textContent = `₹${svc.rate.toLocaleString("en-IN")} / acre • Days & hours set your schedule`;
     }
   }
 
@@ -101,6 +146,7 @@
   async function runAvailabilityCheck() {
     const svc = currentService();
     if (!svc || !els.date.value) return;
+    syncCalculatedQty();
     const qty = Number(els.qty.value || 1);
     if (qty <= 0) return;
 
@@ -109,6 +155,8 @@
       booking_date: els.date.value,
       start_time: els.startTime.value || "08:00",
       quantity: qty,
+      days: Number(els.days.value || 0),
+      hours: Number(els.hours.value || 0),
       tool_category: svc.code === "small_tools" ? els.toolCat.value : null,
       machine_id: els.machine.value ? Number(els.machine.value) : null,
     };
@@ -119,7 +167,6 @@
       renderLiveCheck(res, svc);
       updateMachineDropdown(res.free_machines || [], els.machine.value);
       updateUpiBox(res);
-      loadMiniSchedule();
     } catch (err) {
       els.checkBody.innerHTML = `<div class="alert alert-error" style="margin:0;">${Dharti.esc(err.message)}</div>`;
       els.submitBtn.disabled = true;
@@ -182,43 +229,18 @@
 
     const priceHtml = `
       <div style="border-top:1px solid var(--border);padding-top:12px;display:grid;gap:6px;font-size:0.9rem;">
+        <div class="flex-between"><span>Duration:</span><span>${p.days || 1} day(s), ${p.hours || res.duration_hours} hr(s)/day</span></div>
         <div class="flex-between"><span>Rate:</span><span>${Dharti.inr(p.rate)} / ${p.billing_unit}</span></div>
-        <div class="flex-between"><span>Quantity:</span><span>${p.quantity} ${p.billing_unit}(s)</span></div>
-        <div class="flex-between"><span>Rental Charge:</span><strong>${Dharti.inr(p.subtotal)}</strong></div>
-        ${p.deposit_amount > 0 ? `<div class="flex-between"><span>Refundable Deposit:</span><strong>${Dharti.inr(p.deposit_amount)}</strong></div>` : ""}
+        <div class="flex-between"><span>Billable Quantity:</span><span>${p.quantity} ${p.billing_unit}(s)</span></div>
+        <div class="flex-between"><span>Bill Amount (Rental):</span><strong>${Dharti.inr(p.subtotal)}</strong></div>
+        <div class="flex-between"><span>Deposit Added:</span><strong>${Dharti.inr(p.deposit_amount)}</strong></div>
         <div class="flex-between" style="font-size:1.12rem;border-top:1px dashed var(--border-strong);padding-top:8px;margin-top:4px;">
-          <strong>Estimated Total</strong>
+          <strong>Total Bill Amount (incl. Deposit)</strong>
           <strong style="color:var(--primary);">${Dharti.inr(p.total_amount)}</strong>
         </div>
       </div>`;
 
     els.checkBody.innerHTML = statusHtml + priceHtml;
-  }
-
-  async function loadMiniSchedule() {
-    const svc = currentService();
-    if (!svc || !els.date.value) return;
-    try {
-      const board = await Dharti.api(`/api/availability?date=${encodeURIComponent(els.date.value)}&service_code=${encodeURIComponent(svc.code)}`);
-      const bookedItems = [];
-      board.machines.forEach((m) => {
-        m.booked_slots.forEach((s) => {
-          bookedItems.push({ unit: m.unit_code, start: s.start_time, end: s.end_time, village: s.village_name, note: s.note });
-        });
-      });
-      if (!bookedItems.length) {
-        els.miniSchedule.innerHTML = `<span class="badge badge-green">All ${board.machines.length} units completely free on ${Dharti.fmtDate(board.date)}</span>`;
-      } else {
-        els.miniSchedule.innerHTML = bookedItems.map((b) => `
-          <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);gap:8px;">
-            <span><strong>${Dharti.esc(b.unit)}</strong> <span class="badge badge-red">Booked</span></span>
-            <span>${b.start}–${b.end} (${Dharti.esc(b.village)})</span>
-          </div>
-        `).join("");
-      }
-    } catch {
-      els.miniSchedule.textContent = "Could not load mini schedule.";
-    }
   }
 
   async function submitBooking(e) {
@@ -227,7 +249,7 @@
     const svc = currentService();
     const payMethod = getSelectedPayMethod();
     els.submitBtn.disabled = true;
-    els.submitBtn.textContent = "Confirming & sending Hindi SMS...";
+    els.submitBtn.textContent = "Confirming booking...";
 
     try {
       const res = await Dharti.api("/api/bookings", {
@@ -235,6 +257,7 @@
         body: {
           farmer_name: els.name.value.trim(),
           farmer_phone: els.phone.value.trim(),
+          email: els.email ? els.email.value.trim() : "",
           village_id: Number(els.village.value),
           crop: els.crop.value,
           land_acres: Number(els.acres.value),
@@ -242,6 +265,8 @@
           tool_category: svc.code === "small_tools" ? els.toolCat.value : null,
           booking_date: els.date.value,
           start_time: els.startTime.value || "08:00",
+          days: Number(els.days.value || 0),
+          hours: Number(els.hours.value || 0),
           quantity: Number(els.qty.value),
           machine_id: els.machine.value ? Number(els.machine.value) : null,
           field_notes: els.notes.value.trim(),
@@ -250,37 +275,36 @@
           upi_ref: els.upiRef.value.trim(),
         },
       });
-      showConfirmationModal(res.booking, res.sms);
-      Dharti.toast("Booking confirmed! Hindi SMS sent to your phone.", "success");
-      await Promise.all([loadMyBookings(), loadMyBill(), loadMySms(), runAvailabilityCheck()]);
+      showConfirmationModal(res.booking);
+      Dharti.toast("Booking confirmed!", "success");
+      await Promise.all([loadMyBookings(), loadMyBill(), runAvailabilityCheck()]);
     } catch (err) {
       els.errBox.textContent = err.message;
       els.errBox.style.display = "block";
       Dharti.toast(err.message, "error");
     } finally {
       els.submitBtn.disabled = false;
-      els.submitBtn.textContent = "Confirm Booking & Send Hindi SMS";
+      els.submitBtn.textContent = "Confirm Booking";
     }
   }
 
-  function showConfirmationModal(b, sms) {
+  function showConfirmationModal(b) {
     const body = document.getElementById("confirm-modal-body");
     body.innerHTML = `
       <div class="alert alert-success">
-        Booking <strong>${Dharti.esc(b.booking_code)}</strong> is confirmed for <strong>${Dharti.fmtDate(b.booking_date)}</strong> (${b.start_time}–${b.end_time}).
+        Booking <strong>${Dharti.esc(b.booking_code)}</strong> is confirmed for <strong>${Dharti.fmtDate(b.booking_date)}</strong>${b.end_date && b.end_date !== b.booking_date ? ` to <strong>${Dharti.fmtDate(b.end_date)}</strong>` : ""} (${b.start_time}–${b.end_time}).
       </div>
       <div style="display:grid;gap:6px;font-size:0.9rem;margin-bottom:14px;">
         <div class="flex-between"><span>Machine:</span><strong>${Dharti.esc(b.service_name_en)} (${Dharti.esc(b.unit_code)})</strong></div>
         ${b.coupled_tractor_code ? `<div class="flex-between"><span>Pulling Tractor:</span><strong>${Dharti.esc(b.coupled_tractor_code)}</strong></div>` : ""}
         ${b.operator_name ? `<div class="flex-between"><span>Operator:</span><strong>${Dharti.esc(b.operator_name)} (${Dharti.esc(b.operator_phone)})</strong></div>` : ""}
-        <div class="flex-between"><span>Total Amount:</span><strong>${Dharti.inr(b.total_amount)} (${b.payment_method} • ${b.payment_status.toUpperCase()})</strong></div>
-      </div>
-      <div class="sms-bubble">
-        <div class="sms-meta">
-          <strong>Auto Hindi SMS sent to ${Dharti.esc(sms.recipient_phone)}</strong>
-          <span class="badge badge-green">${Dharti.esc(sms.gateway)} • ${Dharti.esc(sms.status)}</span>
+        <div class="flex-between"><span>Duration:</span><strong>${b.days_logged || 1} day(s), ${b.hours_logged || b.duration_hours} hr(s)</strong></div>
+        <div class="flex-between"><span>Bill Amount (Rental):</span><strong>${Dharti.inr(b.subtotal)}</strong></div>
+        <div class="flex-between"><span>Deposit Added:</span><strong>${Dharti.inr(b.deposit_amount)}</strong></div>
+        <div class="flex-between" style="border-top:1px dashed var(--border-strong);padding-top:6px;">
+          <strong>Total Bill Amount:</strong>
+          <strong style="color:var(--primary);">${Dharti.inr(b.total_amount)} (${b.payment_method} • ${b.payment_status.toUpperCase()})</strong>
         </div>
-        <div class="hindi-text">${Dharti.esc(sms.message_hindi)}</div>
       </div>
       <div class="flex gap-1 mt-2" style="justify-content:flex-end;">
         <a href="/bill/${b.customer_id}" target="_blank" class="btn btn-outline btn-sm">Print Bill</a>
@@ -380,7 +404,7 @@
       });
       Dharti.closeModal("pay-modal");
       Dharti.toast(res.message, "success");
-      await Promise.all([loadMyBookings(), loadMyBill(), loadMySms()]);
+      await Promise.all([loadMyBookings(), loadMyBill()]);
     } catch (err) {
       Dharti.toast(err.message, "error");
     }
@@ -409,17 +433,22 @@
       }
 
       wrap.innerHTML = `
-        <div class="flex-between mb-2">
+        <div class="flex-between mb-2" style="flex-wrap:wrap;gap:10px;">
           <div>
             <h2 style="margin:0;color:var(--primary);">Consolidated Farmer Statement</h2>
-            <p class="muted" style="margin:2px 0 0;">${Dharti.esc(bill.customer.name)} • ${Dharti.esc(bill.customer.phone)} • ${Dharti.esc(bill.customer.village_name || "")}</p>
+            <p class="muted" style="margin:2px 0 0;">${Dharti.esc(bill.customer.name)} • ${Dharti.esc(bill.customer.phone)}${bill.customer.email ? ` • ${Dharti.esc(bill.customer.email)}` : ""} • ${Dharti.esc(bill.customer.village_name || "")}</p>
           </div>
-          <a href="/bill/${bill.customer.id}" target="_blank" class="btn btn-primary btn-sm">Open Printable Bill</a>
+          <div class="flex gap-1" style="flex-wrap:wrap;align-items:center;">
+            <input id="cust-bill-email" type="email" value="${Dharti.esc(bill.customer.email || "")}" placeholder="Email ID for bill" style="width:200px;" />
+            <button type="button" class="btn btn-accent btn-sm" onclick="sendMyBillEmail(${bill.customer.id})">Send Bill to Email</button>
+            <a href="/bill/${bill.customer.id}" target="_blank" class="btn btn-primary btn-sm">Open Printable Bill</a>
+          </div>
         </div>
 
         <div class="kpi-grid">
           <div class="kpi-card"><div class="kpi-label">Jobs</div><div class="kpi-value">${s.job_count}</div><div class="kpi-sub">${s.total_acres} ac • ${s.total_hours} hr • ${s.total_days} day</div></div>
-          <div class="kpi-card"><div class="kpi-label">Total Billed</div><div class="kpi-value">${Dharti.inr(s.total_billed)}</div><div class="kpi-sub">Deposits: ${Dharti.inr(s.total_deposit)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Bill Amt (Rental)</div><div class="kpi-value">${Dharti.inr(s.total_subtotal)}</div><div class="kpi-sub">+ Deposit: ${Dharti.inr(s.total_deposit)}</div></div>
+          <div class="kpi-card"><div class="kpi-label">Total Bill (incl. Dep.)</div><div class="kpi-value">${Dharti.inr(s.total_billed)}</div><div class="kpi-sub">Rental + Deposit</div></div>
           <div class="kpi-card green"><div class="kpi-label">Total Paid</div><div class="kpi-value">${Dharti.inr(s.total_paid)}</div><div class="kpi-sub">UPI / COD received</div></div>
           <div class="kpi-card ${s.balance_due > 0 ? "red" : "green"}"><div class="kpi-label">Balance Due</div><div class="kpi-value">${Dharti.inr(s.balance_due)}</div><div class="kpi-sub">${s.unpaid_count} pending job(s)</div></div>
         </div>
@@ -429,7 +458,7 @@
             <thead><tr>
               <th>Booking</th><th>Date</th><th>Machine</th><th>Crop</th>
               <th class="num">Acres</th><th class="num">Hours</th><th class="num">Days</th>
-              <th class="num">Rate</th><th class="num">Deposit</th><th class="num">Total</th>
+              <th class="num">Rate</th><th class="num">Bill Amt</th><th class="num">Deposit</th><th class="num">Total Bill</th>
               <th class="num">Paid</th><th class="num">Due</th><th>Status</th>
             </tr></thead>
             <tbody>
@@ -442,12 +471,13 @@
                 <td class="num">${it.hours_logged || "—"}</td>
                 <td class="num">${it.days_logged || "—"}</td>
                 <td class="num">${Dharti.inr(it.rate)}/${it.billing_unit}</td>
-                <td class="num">${it.deposit_amount > 0 ? Dharti.inr(it.deposit_amount) : "—"}</td>
+                <td class="num">${Dharti.inr(it.subtotal)}</td>
+                <td class="num">${Dharti.inr(it.deposit_amount)}</td>
                 <td class="num"><strong>${Dharti.inr(it.total_amount)}</strong></td>
                 <td class="num">${Dharti.inr(it.paid_amount)}</td>
                 <td class="num" style="color:${it.due_amount > 0 ? "var(--red)" : "var(--green)"};font-weight:700;">${Dharti.inr(it.due_amount)}</td>
                 <td>${Dharti.statusBadge(it.payment_status)}</td>
-              </tr>`).join("") || `<tr><td colspan="13" class="empty-state">No jobs billed yet.</td></tr>`}
+              </tr>`).join("") || `<tr><td colspan="14" class="empty-state">No jobs billed yet.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -457,28 +487,73 @@
     }
   }
 
-  async function loadMySms() {
-    const list = document.getElementById("my-sms-list");
+  window.sendMyBillEmail = async function (customerId) {
+    const emailEl = document.getElementById("cust-bill-email");
+    const email = emailEl ? emailEl.value.trim() : "";
     try {
-      const data = await Dharti.api("/api/sms");
-      document.getElementById("sms-mode-badge").textContent = `Gateway: ${data.gateway}`;
-      if (!data.messages.length) {
-        list.innerHTML = `<div class="empty-state">No SMS messages yet. Book a machine to receive an automatic Hindi confirmation!</div>`;
-        return;
-      }
-      list.innerHTML = data.messages.map((m) => `
-        <div class="sms-bubble">
-          <div class="sms-meta">
-            <span><strong>${Dharti.smsTypeLabel(m.message_type)}</strong> • To: ${Dharti.esc(m.recipient_phone)}</span>
-            <span>${Dharti.esc(m.created_at)} • <span class="badge badge-green">${Dharti.esc(m.status)} (${Dharti.esc(m.gateway)})</span></span>
-          </div>
-          <div class="hindi-text">${Dharti.esc(m.message_hindi)}</div>
-        </div>
-      `).join("");
+      const res = await Dharti.api(`/api/bills/${customerId}/send-email`, {
+        method: "POST",
+        body: { email },
+      });
+      Dharti.toast(res.message, "success");
     } catch (err) {
-      list.innerHTML = `<div class="empty-state">${Dharti.esc(err.message)}</div>`;
+      Dharti.toast(err.message, "error");
+    }
+  };
+
+  async function loadShop() {
+    const itemsWrap = document.getElementById("shop-items-wrap");
+    const ordersWrap = document.getElementById("shop-orders-wrap");
+    if (!itemsWrap || !ordersWrap) return;
+    try {
+      const data = await Dharti.api("/api/shop/items");
+      itemsWrap.innerHTML = `<table>
+        <thead><tr><th>Item</th><th>Category</th><th class="num">Price</th><th class="num">Stock</th><th>Buy</th></tr></thead>
+        <tbody>
+          ${data.items.map((it) => `<tr>
+            <td><strong>${Dharti.esc(it.name)}</strong><br><span class="field-hint">${Dharti.esc(it.description)}</span></td>
+            <td><span class="badge badge-slate">${Dharti.esc(it.category)}</span></td>
+            <td class="num"><strong>${Dharti.inr(it.price)}</strong> / ${Dharti.esc(it.unit)}</td>
+            <td class="num">${it.stock}</td>
+            <td>
+              <div class="flex gap-1" style="align-items:center;">
+                <input type="number" id="shop-qty-${it.id}" min="1" max="${it.stock}" value="1" style="width:62px;" />
+                <button type="button" class="btn btn-primary btn-sm" onclick="buyShopItem(${it.id})" ${it.stock < 1 ? "disabled" : ""}>Buy</button>
+              </div>
+            </td>
+          </tr>`).join("")}
+        </tbody>
+      </table>`;
+
+      if (!data.orders.length) {
+        ordersWrap.innerHTML = `<div class="empty-state">No supply orders yet.</div>`;
+      } else {
+        ordersWrap.innerHTML = data.orders.map((o) => `
+          <div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:0.86rem;">
+            <div class="flex-between"><strong>${Dharti.esc(o.item_name)} × ${o.quantity}</strong><strong>${Dharti.inr(o.total_amount)}</strong></div>
+            <div class="field-hint">${Dharti.esc(o.order_code)} • ${Dharti.esc(o.payment_method)} • ${Dharti.esc(o.created_at)}</div>
+          </div>
+        `).join("");
+      }
+    } catch (err) {
+      itemsWrap.innerHTML = `<div class="empty-state">${Dharti.esc(err.message)}</div>`;
     }
   }
+
+  window.buyShopItem = async function (itemId) {
+    const qtyEl = document.getElementById(`shop-qty-${itemId}`);
+    const qty = Number((qtyEl && qtyEl.value) || 1);
+    try {
+      const res = await Dharti.api("/api/shop/orders", {
+        method: "POST",
+        body: { item_id: itemId, quantity: qty, payment_method: "COD" },
+      });
+      Dharti.toast(res.message, "success");
+      await loadShop();
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  };
 
   async function init() {
     populateStartTimes();
@@ -526,7 +601,7 @@
       if (svc && svc.pricing_unit === "acre") els.qty.value = els.acres.value;
       scheduleCheck();
     });
-    [els.date, els.startTime, els.qty, els.toolCat, els.machine].forEach((el) => {
+    [els.date, els.startTime, els.days, els.hours, els.qty, els.toolCat, els.machine].forEach((el) => {
       el.addEventListener("change", scheduleCheck);
       el.addEventListener("input", scheduleCheck);
     });
@@ -535,7 +610,7 @@
     });
     document.getElementById("booking-form").addEventListener("submit", submitBooking);
 
-    await Promise.all([runAvailabilityCheck(), loadMyBookings(), loadMyBill(), loadMySms()]);
+    await Promise.all([runAvailabilityCheck(), loadMyBookings(), loadMyBill(), loadShop()]);
   }
 
   init().catch((err) => Dharti.toast(err.message, "error"));

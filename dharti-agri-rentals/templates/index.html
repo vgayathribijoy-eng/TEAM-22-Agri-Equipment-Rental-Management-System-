@@ -8,12 +8,15 @@
       <h1>Reliable farm machines, right on your field, right on time.</h1>
       <p>
         Hire tractors with rotavators, seed drills, combine harvesters, straw reapers, and small tools
-        with trained operators and transparent pricing. Check live machine and operator slots before
-        booking and receive an instant confirmation SMS in simple Hindi.
+        with trained operators and transparent pricing. Check machine availability before
+        booking and receive instant confirmation.
       </p>
       <div class="hero-actions">
         {% if user and user.role == 'customer' %}
           <a href="/customer" class="btn btn-accent btn-lg">Book a Machine</a>
+        {% elif user and user.role == 'worker' %}
+          <a href="/worker" class="btn btn-accent btn-lg">Open Worker Dashboard</a>
+          <a href="/customer" class="btn btn-white btn-lg">Book &amp; Buy</a>
         {% elif user and user.role == 'admin' %}
           <a href="/admin" class="btn btn-accent btn-lg">Open Admin Console</a>
         {% elif user and user.role == 'owner' %}
@@ -40,9 +43,6 @@
       <h1>Transparent Rental Rates</h1>
       <p>Clear billing by hour, acre, or day. Pay easily by UPI or Cash on Delivery (COD).</p>
     </div>
-    {% if user %}
-      <a href="/availability" class="btn btn-outline">Check Live Machine Availability &rarr;</a>
-    {% endif %}
   </div>
 
   <div class="grid-4">

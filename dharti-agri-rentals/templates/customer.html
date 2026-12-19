@@ -9,7 +9,6 @@
       <p>Welcome, <strong>{{ user.name }}</strong> ({{ user.phone }}{% if user.village_name %} • {{ user.village_name }}{% endif %})</p>
     </div>
     <div class="flex gap-1">
-      <a href="/availability" class="btn btn-outline btn-sm">Full Day Schedule</a>
       <a href="/bill/{{ user.id }}" class="btn btn-primary btn-sm" target="_blank">Print My Clear Bill</a>
     </div>
   </div>
@@ -21,7 +20,7 @@
     <button type="button" class="tab-btn active" data-tab="tab-book">Book a Machine</button>
     <button type="button" class="tab-btn" data-tab="tab-bookings">My Bookings</button>
     <button type="button" class="tab-btn" data-tab="tab-bill">My Consolidated Bill</button>
-    <button type="button" class="tab-btn" data-tab="tab-sms">Hindi SMS Inbox</button>
+    <button type="button" class="tab-btn" data-tab="tab-shop">Buy Farm Supplies</button>
   </div>
 
   <!-- TAB 1: BOOKING WIZARD -->
@@ -37,8 +36,12 @@
             <input id="b-name" type="text" required value="{{ user.name }}" />
           </div>
           <div class="form-group">
-            <label for="b-phone">Mobile Number (SMS जाएगा) *</label>
+            <label for="b-phone">Mobile Number *</label>
             <input id="b-phone" type="tel" required value="{{ user.phone }}" />
+          </div>
+          <div class="form-group">
+            <label for="b-email">Email ID (for bill)</label>
+            <input id="b-email" type="email" value="{{ user.email or '' }}" placeholder="e.g. farmer@gmail.com" />
           </div>
           <div class="form-group">
             <label for="b-village">Village (गाँव) *</label>
@@ -81,9 +84,19 @@
             <select id="b-start-time" required></select>
           </div>
           <div class="form-group">
-            <label for="b-qty" id="b-qty-label">Hours Needed *</label>
-            <input id="b-qty" type="number" step="0.5" min="0.5" value="3" required />
-            <span class="field-hint" id="b-qty-hint">₹1,000 per hour (includes diesel + operator)</span>
+            <label for="b-days">Number of Days *</label>
+            <input id="b-days" type="number" step="1" min="0" value="1" required />
+            <span class="field-hint" id="b-days-hint">How many days</span>
+          </div>
+          <div class="form-group">
+            <label for="b-hours">Number of Hours (per day) *</label>
+            <input id="b-hours" type="number" step="0.5" min="0" value="3" required />
+            <span class="field-hint" id="b-hours-hint">Hours per day (06:00–20:00)</span>
+          </div>
+          <div class="form-group" id="qty-group" style="display:none;">
+            <label for="b-qty" id="b-qty-label">Total Billable Units</label>
+            <input id="b-qty" type="number" step="0.01" min="0.25" value="3" />
+            <span class="field-hint" id="b-qty-hint">Auto-calculated</span>
           </div>
           <div class="form-group">
             <label for="b-machine">Choose Specific Unit (optional)</label>
@@ -132,25 +145,17 @@
 
           <div class="form-group full mt-1">
             <button type="submit" class="btn btn-primary btn-lg" id="b-submit-btn">
-              Confirm Booking &amp; Send Hindi SMS
+              Confirm Booking
             </button>
           </div>
         </form>
       </div>
 
-      <!-- RIGHT SIDEBAR: LIVE AVAILABILITY & PRICE SUMMARY -->
+      <!-- RIGHT SIDEBAR: AVAILABILITY & PRICE SUMMARY -->
       <div style="display:flex;flex-direction:column;gap:16px;">
         <div class="card" id="live-check-card">
-          <h3 class="card-title">Live Availability &amp; Bill Estimate</h3>
+          <h3 class="card-title">Availability &amp; Bill Estimate</h3>
           <div id="live-check-body" class="muted">Checking machine &amp; operator availability...</div>
-        </div>
-
-        <div class="card">
-          <h3 class="card-title">
-            <span>Booked Slots on Selected Date</span>
-            <a href="/availability" class="btn btn-ghost btn-sm">Full Grid</a>
-          </h3>
-          <div id="mini-schedule" class="muted" style="font-size:0.84rem;">Loading...</div>
         </div>
       </div>
     </div>
@@ -173,24 +178,22 @@
     </div>
   </div>
 
-  <!-- TAB 4: HINDI SMS INBOX -->
-  <div id="tab-sms" class="tab-panel">
-    <div class="card">
-      <div class="card-title">
-        <span>Hindi SMS Notifications Sent to {{ user.phone }}</span>
-        <span class="badge badge-green" id="sms-mode-badge">Auto SMS</span>
+  <!-- TAB 4: BUY FARM SUPPLIES -->
+  <div id="tab-shop" class="tab-panel">
+    <div class="grid-2" style="grid-template-columns:1.25fr 0.85fr;align-items:start;">
+      <div class="card">
+        <h2 class="card-title">Buy Farm Supplies &amp; Parts</h2>
+        <div id="shop-items-wrap" class="table-wrap"><div class="empty-state">Loading items...</div></div>
       </div>
-      <p class="field-hint mb-2">
-        Every booking confirmation, payment receipt, and payment reminder is automatically sent in simple Hindi.
-      </p>
-      <div id="my-sms-list" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="empty-state">Loading SMS messages...</div>
+      <div class="card">
+        <h2 class="card-title">My Supply Orders</h2>
+        <div id="shop-orders-wrap"><div class="empty-state">Loading your orders...</div></div>
       </div>
     </div>
   </div>
 </div>
 
-<!-- BOOKING CONFIRMATION + HINDI SMS MODAL -->
+<!-- BOOKING CONFIRMATION MODAL -->
 <div class="modal-backdrop" id="confirm-modal">
   <div class="modal">
     <div class="modal-header">
