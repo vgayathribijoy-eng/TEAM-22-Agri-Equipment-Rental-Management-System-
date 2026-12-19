@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
+    <title>DhartiFlow | {{ incoming_page or "Incoming Calls" }}</title>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='callcenter.css') }}">
+
+    <script src="{{ url_for('static', filename='callcenter.js') }}" defer></script>
+</head>
+
+<body>
+
+    <div class="app">
+
+        <!-- SIDEBAR -->
+        <aside class="sidebar">
+
+            <div class="brand">
+                <div class="brand-icon">🌾</div>
+                <div>
+                    <h2>DhartiFlow</h2>
+                    <p>Call Center</p>
+                </div>
+            </div>
+
+            <p class="menu-label">WORKSPACE</p>
+
+            <nav>
+                <a class="nav-item" href="{{ url_for('executive') }}">▦ Back to Dashboard</a>
+
+                <div class="sidebar-menu">
+                    <div class="nav-item-with-toggle">
+                        <a class="nav-item active" href="{{ url_for('incoming_calls_page', category='all') }}">
+                            ☎ Incoming Calls
+                        </a>
+                        <button class="dropdown-toggle" type="button" aria-label="Toggle Incoming Calls submenu"
+                            onclick="toggleIncomingCalls(event)">
+                            <span id="incomingArrow">⌃</span>
+                        </button>
+                    </div>
+
+                    <div class="submenu show" id="incomingSubmenu">
+                        <a class="{{ 'active' if active_category == 'all' else '' }}"
+                            href="{{ url_for('incoming_calls_page', category='all') }}">
+                            All Incoming Calls
+                        </a>
+                        <a class="{{ 'active' if active_category == 'new' else '' }}"
+                            href="{{ url_for('incoming_calls_page', category='new') }}">
+                            New / Unanswered Calls
+                        </a>
+                        <a class="{{ 'active' if active_category == 'missed' else '' }}"
+                            href="{{ url_for('incoming_calls_page', category='missed') }}">
+                            Missed Calls
+                        </a>
+                        <a class="{{ 'active' if active_category == 'callbacks' else '' }}"
+                            href="{{ url_for('incoming_calls_page', category='callbacks') }}">
+                            Callback Requests
+                        </a>
+                    </div>
+                </div>
+            </nav>
+
+            <div class="online-status">
+                <span class="status-dot"></span>
+                Call Center View
+            </div>
+
+        </aside>
+
+
+        <!-- MAIN -->
+        <main class="main">
+
+            <header class="topbar">
+                <div>
+                    <p class="breadcrumb">DhartiFlow / Incoming Calls</p>
+                    <h1>{{ incoming_page or "All Incoming Calls" }}</h1>
+                    <p class="subtitle">Track and manage incoming farmer calls.</p>
+                </div>
+
+                <div class="top-actions">
+                    <a href="{{ url_for('executive') }}" class="primary-btn">
+                        ← Executive Dashboard
+                    </a>
+                </div>
+            </header>
+
+
+            <div class="filter-tabs">
+                <a href="{{ url_for('incoming_calls_page', category='all') }}"
+                    class="filter-tab {{ 'active' if active_category == 'all' else '' }}">
+                    All Incoming Calls
+                </a>
+                <a href="{{ url_for('incoming_calls_page', category='new') }}"
+                    class="filter-tab {{ 'active' if active_category == 'new' else '' }}">
+                    New / Unanswered
+                </a>
+                <a href="{{ url_for('incoming_calls_page', category='missed') }}"
+                    class="filter-tab {{ 'active' if active_category == 'missed' else '' }}">
+                    Missed Calls
+                </a>
+                <a href="{{ url_for('incoming_calls_page', category='callbacks') }}"
+                    class="filter-tab {{ 'active' if active_category == 'callbacks' else '' }}">
+                    Callback Requests
+                </a>
+            </div>
+
+
+            <section class="panel">
+                <div class="panel-header">
+                    <h2>{{ incoming_page or "All Incoming Calls" }}</h2>
+                    <span class="muted">{{ calls | length }} record(s)</span>
+                </div>
+
+                {% if calls %}
+                <div class="table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Farmer</th>
+                                <th>Phone</th>
+                                <th>Status</th>
+                                <th>Duration</th>
+                                <th>Timestamp</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for call in calls %}
+                            <tr>
+                                <td>{{ call.name or "Unknown Farmer" }}</td>
+                                <td>{{ call.phone or "—" }}</td>
+                                <td>
+                                    {% set status_lower = (call.status or '') | lower %}
+                                    <span class="badge {% if status_lower in ['missed', 'no answer', 'rejected', 'failed'] %}badge-missed{% elif status_lower in ['in progress', 'ringing'] %}badge-progress{% elif status_lower in ['completed', 'answered'] %}badge-completed{% else %}badge-pending{% endif %}">
+                                        {{ call.status or "Pending" }}
+                                    </span>
+                                </td>
+                                <td>{{ call.duration_seconds or 0 }}s</td>
+                                <td>{{ call.created_at or "—" }}</td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+                {% else %}
+                <p class="empty-state">No calls found in this category yet.</p>
+                {% endif %}
+            </section>
+
+        </main>
+
+    </div>
+
+</body>
+
+</html>

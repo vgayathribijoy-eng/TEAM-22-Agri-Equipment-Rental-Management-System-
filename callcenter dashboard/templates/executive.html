@@ -1,278 +1,811 @@
-
 <!DOCTYPE html>
 <html lang="en">
+
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
 
-    <title>DhartiFlow | Executive Console</title>
+    <title>DhartiFlow | Executive Dashboard</title>
 
-    <link rel="stylesheet"
-          href="{{ url_for('static', filename='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='callcenter.css') }}">
 
-    <script src="{{ url_for('static', filename='js/script.js') }}"
-            defer></script>
+    <!-- Twilio Voice Browser SDK v2 (used for live browser phone calls) -->
+    <script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.12.1/dist/twilio.min.js" defer></script>
+    <script src="{{ url_for('static', filename='script.js') }}" defer></script>
+    <script src="{{ url_for('static', filename='callcenter.js') }}" defer></script>
 </head>
 
 <body>
 
-<div class="app">
+    <div class="app">
 
-    <!-- SIDEBAR -->
-    <aside class="sidebar">
+        <!-- LEFT SIDEBAR -->
+        <aside class="sidebar">
 
-        <div class="brand">
-            <div class="brand-icon">🌾</div>
-            <div>
-                <h2>DhartiFlow</h2>
-                <p>Executive Console</p>
-            </div>
-        </div>
-
-        <p class="menu-label">WORKSPACE</p>
-
-        <nav>
-            <button class="nav-item active" data-page="overview">▦ Overview</button>
-            <button class="nav-item" data-page="calls">☎ Incoming Calls</button>
-            <button class="nav-item" data-page="booking">＋ New Booking</button>
-            <button class="nav-item" data-page="bookings">▣ Bookings</button>
-            <button class="nav-item" data-page="history">◷ Call History</button>
-            <button class="nav-item" data-page="sms">✉ SMS Confirmation</button>
-        </nav>
-
-        <div class="online-status">
-            <span class="status-dot"></span>
-            Executive Online
-        </div>
-
-    </aside>
-
-
-    <!-- MAIN -->
-    <main class="main">
-
-        <header class="topbar">
-            <div>
-                <p class="breadcrumb">DhartiFlow / Executive</p>
-                <h1 id="page-title">Executive Overview</h1>
-                <p class="subtitle">Manage farmer calls and bookings.</p>
-            </div>
-
-            <div class="top-actions">
-                <span class="profile">Executive</span>
-                <button class="primary-btn" id="simulate-call">
-                    ☎ Simulate Call
-                </button>
-            </div>
-        </header>
-
-
-        <!-- INCOMING CALL -->
-        <section id="incoming-call" class="call-alert hidden">
-            <div>
-                <h3>Incoming Farmer Call</h3>
-                <p id="caller-number">Unknown number</p>
-            </div>
-
-            <div class="call-buttons">
-                <button id="answer-call" class="answer-btn">Answer</button>
-                <button id="reject-call" class="reject-btn">Reject</button>
-            </div>
-        </section>
-
-
-        <!-- ACTIVE CALL -->
-        <section id="active-call" class="active-call hidden">
-            <div>
-                <p>CONNECTED CALL</p>
-                <h2 id="active-number"></h2>
-                <span id="call-duration">Connected</span>
-            </div>
-
-            <button id="end-call" class="reject-btn">End Call</button>
-        </section>
-
-
-        <!-- OVERVIEW -->
-        <section id="overview" class="page">
-
-            <div class="stats-grid">
-
-                <div class="stat-card">
-                    <p>Total Calls</p>
-                    <h2 id="total-calls">0</h2>
-                    <span>Calls received</span>
+            <div class="brand">
+                <div class="brand-icon">🌾</div>
+                <div>
+                    <h2>DhartiFlow</h2>
+                    <p>Executive Console</p>
                 </div>
-
-                <div class="stat-card">
-                    <p>Missed Calls</p>
-                    <h2 id="missed-calls">0</h2>
-                    <span>Require attention</span>
-                </div>
-
-                <div class="stat-card">
-                    <p>Total Bookings</p>
-                    <h2 id="total-bookings">0</h2>
-                    <span>Booking requests</span>
-                </div>
-
-                <div class="stat-card">
-                    <p>Executive Status</p>
-                    <h2>Online</h2>
-                    <span>Ready for calls</span>
-                </div>
-
             </div>
 
-            <div class="content-grid">
+            <p class="menu-label">WORKSPACE</p>
 
-                <div class="panel">
-                    <h3>Quick Actions</h3>
+            <nav>
+                <button class="nav-item active" data-page="overview" type="button">▦ Overview</button>
 
-                    <button class="action-btn" data-go="booking">
-                        + Create New Booking
-                    </button>
+                <div class="sidebar-menu">
+                    <div class="nav-item-with-toggle">
+                        <button class="nav-item" data-page="calls" type="button">☎ Incoming Calls</button>
+                        <button class="dropdown-toggle" type="button" aria-label="Toggle Incoming Calls submenu"
+                            onclick="toggleIncomingCalls(event)">
+                            <span id="incomingArrow">⌄</span>
+                        </button>
+                    </div>
 
-                    <button class="action-btn secondary"
-                            data-go="history">
-                        View Call History
-                    </button>
-                </div>
-
-                <div class="panel">
-                    <h3>Recent Bookings</h3>
-                    <div id="recent-bookings">
-                        <p>No bookings available yet.</p>
+                    <div class="submenu" id="incomingSubmenu">
+                        <a href="{{ url_for('incoming_calls_page', category='all') }}">All Incoming Calls</a>
+                        <a href="{{ url_for('incoming_calls_page', category='new') }}">New / Unanswered Calls</a>
+                        <a href="{{ url_for('incoming_calls_page', category='missed') }}">Missed Calls</a>
+                        <a href="{{ url_for('incoming_calls_page', category='callbacks') }}">Callback Requests</a>
                     </div>
                 </div>
 
+                <button class="nav-item" data-page="history" type="button">◷ Call History</button>
+                <button class="nav-item" data-page="booking" type="button">＋ New Booking</button>
+                <button class="nav-item" data-page="bookings" type="button">▣ Bookings</button>
+                <button class="nav-item" data-page="sms" type="button">✉ SMS Confirmation</button>
+                <button class="nav-item" data-page="farmers" type="button">👨‍🌾 Farmer Details</button>
+            </nav>
+
+            <div class="online-status">
+                <span class="status-dot" id="sidebar-status-dot"></span>
+                <span id="sidebar-status-text">Executive Online</span>
             </div>
-        </section>
+
+        </aside>
 
 
-        <!-- NEW BOOKING -->
-        <section id="booking" class="page hidden">
+        <!-- CENTER MAIN WORKSPACE -->
+        <main class="main">
 
-            <div class="panel booking-panel">
+            <header class="topbar">
+                <div>
+                    <p class="breadcrumb">DhartiFlow / Executive</p>
+                    <h1 id="page-title">Executive Overview</h1>
+                    <p class="subtitle">Manage farmer calls, equipment rentals, and Hindi SMS confirmations.</p>
+                </div>
 
-                <h2>Farmer Booking Form</h2>
-                <p>Enter the farmer's details.</p>
+                <div class="top-actions">
+                    <span class="connection-pill pill-off" id="telephony-pill">
+                        Live Telephony: Checking...
+                    </span>
+                </div>
+            </header>
 
-                <form id="booking-form">
 
-                    <div class="form-grid">
+            <!-- ACTIVE CONNECTED CALL + IN-CALL BOOKING WORKFLOW -->
+            <section id="active-call-wrapper" class="hidden">
+                <div class="active-call">
+                    <div>
+                        <p class="active-label">
+                            CONNECTED CALL
+                            <span class="badge badge-connected-solid">Connected</span>
+                        </p>
+                        <h2 id="active-caller-name">Unknown Farmer</h2>
+                        <div class="active-call-meta">
+                            <span id="active-number"></span>
+                            <span id="call-duration">00:00</span>
+                        </div>
+                    </div>
 
-                        <div>
-                            <label>Farmer Name</label>
-                            <input name="name" required
-                                   placeholder="Enter farmer name">
+                    <div class="call-buttons">
+                        <button id="mute-call" class="mute-btn" type="button" title="Mute or unmute microphone">
+                            🎤 Mute
+                        </button>
+                        <button id="toggle-incall-booking" class="secondary-btn" type="button">
+                            Booking Form
+                        </button>
+                        <button id="end-call" class="end-call-btn" type="button">
+                            End Call
+                        </button>
+                    </div>
+                </div>
+
+                <div id="incall-booking-panel" class="panel incall-booking-panel">
+                    <div class="panel-header">
+                        <h3>Create Booking During Call</h3>
+                        <span class="muted">Caller ID is pre-filled. Save to prepare Hindi SMS without ending the
+                            call.</span>
+                    </div>
+
+                    <form id="incall-booking-form">
+                        <div class="form-grid form-grid-3">
+                            <div>
+                                <label for="ic-name">Farmer Name *</label>
+                                <input id="ic-name" name="name" required placeholder="Farmer name (Malayalam/English)">
+                            </div>
+
+                            <div>
+                                <label for="ic-phone">Contact Number *</label>
+                                <input id="ic-phone" name="phone" type="tel" pattern="[0-9]{10}" maxlength="10" required
+                                    placeholder="10-digit mobile">
+                            </div>
+
+                            <div>
+                                <label for="ic-equipment">Equipment Required *</label>
+                                <select id="ic-equipment" name="equipment" class="equipment-select" required></select>
+                            </div>
+
+                            <div class="full-width">
+                                <label for="ic-address">Complete Address *</label>
+                                <input id="ic-address" name="address" required
+                                    placeholder="House name, street, landmark">
+                            </div>
+
+                            <div>
+                                <label for="ic-district">District *</label>
+                                <input id="ic-district" name="district" required placeholder="e.g. Kottayam">
+                            </div>
+
+                            <div>
+                                <label for="ic-panchayat">Panchayat *</label>
+                                <input id="ic-panchayat" name="panchayat" required placeholder="Enter panchayat">
+                            </div>
+
+                            <div>
+                                <label for="ic-village">Village *</label>
+                                <input id="ic-village" name="village" required placeholder="Enter village">
+                            </div>
+
+                            <div>
+                                <label for="ic-pin">PIN Code *</label>
+                                <input id="ic-pin" name="pin_code" pattern="[0-9]{6}" maxlength="6" required
+                                    placeholder="6-digit PIN">
+                            </div>
+
+                            <div>
+                                <label for="ic-start">Rental Start Date *</label>
+                                <input id="ic-start" name="start_date" type="date" required>
+                            </div>
+
+                            <div>
+                                <label for="ic-days">Number of Days *</label>
+                                <input id="ic-days" name="number_of_days" type="number" min="1" max="365" value="1"
+                                    required>
+                            </div>
+
+                            <div>
+                                <label for="ic-end">Rental End Date (Auto)</label>
+                                <input id="ic-end" name="end_date" type="date" readonly>
+                            </div>
+
+                            <div>
+                                <label>Total Rental Amount</label>
+                                <div class="inline-total" id="ic-total-display">₹0</div>
+                            </div>
                         </div>
 
-                        <div>
-                            <label>Phone Number</label>
-                            <input name="phone" type="tel"
-                                   pattern="[0-9]{10}"
-                                   maxlength="10" required
-                                   placeholder="10-digit mobile number">
+                        <div class="form-actions">
+                            <button type="submit" class="primary-btn">
+                                Save Booking & Prepare Hindi SMS
+                            </button>
+                            <span id="incall-booking-feedback" class="muted"></span>
                         </div>
+                    </form>
+                </div>
+            </section>
 
-                        <div>
-                            <label>Village</label>
-                            <input name="village" required
-                                   placeholder="Enter village">
+
+            <!-- 1. EXECUTIVE OVERVIEW -->
+            <section id="overview" class="page">
+
+                <div id="config-notice" class="notice-banner hidden"></div>
+
+                <div class="stats-grid">
+
+                    <div class="stat-card">
+                        <p>Total Calls</p>
+                        <h2 id="total-calls">0</h2>
+                        <span id="calls-sub">All recorded calls</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Missed Calls</p>
+                        <h2 id="missed-calls">0</h2>
+                        <span>Require follow-up</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Total Bookings</p>
+                        <h2 id="total-bookings">0</h2>
+                        <span id="revenue-sub">₹0 total rental value</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>SMS Confirmations</p>
+                        <h2 id="sms-sent-count">0</h2>
+                        <span id="sms-failed-sub">0 failed</span>
+                    </div>
+
+                </div>
+
+                <div class="content-grid">
+
+                    <div class="panel">
+                        <h3>Quick Actions</h3>
+
+                        <button class="action-btn" data-go="booking" type="button">
+                            + Create New Equipment Booking
+                        </button>
+
+                        <button class="action-btn secondary" data-go="calls" type="button">
+                            Open Incoming Calls Console
+                        </button>
+
+                        <button class="action-btn secondary" data-go="history" type="button">
+                            View Call History
+                        </button>
+
+                        <button class="action-btn secondary" data-go="sms" type="button">
+                            Open Hindi SMS Confirmation Center
+                        </button>
+
+                        <button class="action-btn secondary" data-go="farmers" type="button">
+                            View Farmer Details Directory
+                        </button>
+                    </div>
+
+                    <div class="panel">
+                        <h3>Recent Bookings</h3>
+                        <div id="recent-bookings">
+                            <p class="empty-state">No bookings available yet.</p>
                         </div>
+                    </div>
 
+                </div>
+            </section>
+
+
+            <!-- 2. INCOMING CALLS -->
+            <section id="calls" class="page hidden">
+
+                <div class="panel telephony-status-card">
+                    <div class="panel-header">
                         <div>
-                            <label>Equipment</label>
-                            <select name="equipment">
-                                <option>Tractor</option>
-                                <option>Rotavator</option>
-                                <option>Harvester</option>
-                                <option>Seed Drill</option>
-                                <option>Straw Reaper</option>
+                            <h2>Real Cloud Telephony Status</h2>
+                            <p class="muted" id="telephony-status-detail">
+                                Checking Twilio browser calling configuration...
+                            </p>
+                        </div>
+                        <div class="call-buttons">
+                            <button id="connect-voice-btn" class="primary-btn" type="button">
+                                Connect Live Phone
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="calls-summary-grid">
+                    <div class="stat-card">
+                        <p>Waiting in Queue</p>
+                        <h2 id="calls-page-waiting">0</h2>
+                        <span>Ordered by arrival time</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Connected Calls</p>
+                        <h2 id="calls-page-active">0</h2>
+                        <span>Currently active</span>
+                    </div>
+
+                    <div class="stat-card">
+                        <p>Missed / Rejected</p>
+                        <h2 id="calls-page-missed">0</h2>
+                        <span>Follow up required</span>
+                    </div>
+                </div>
+
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Incoming Calls Queue (Arrival Order)</h2>
+                        <a href="{{ url_for('incoming_calls_page', category='all') }}" class="secondary-btn">
+                            Open Full Call Center View
+                        </a>
+                    </div>
+
+                    <div class="filter-tabs">
+                        <a href="{{ url_for('incoming_calls_page', category='all') }}" class="filter-tab">All
+                            Incoming</a>
+                        <a href="{{ url_for('incoming_calls_page', category='new') }}" class="filter-tab">New /
+                            Unanswered</a>
+                        <a href="{{ url_for('incoming_calls_page', category='missed') }}" class="filter-tab">Missed
+                            Calls</a>
+                        <a href="{{ url_for('incoming_calls_page', category='callbacks') }}" class="filter-tab">Callback
+                            Requests</a>
+                    </div>
+
+                    <div id="incoming-calls-list">
+                        <p class="empty-state">No waiting incoming calls right now.</p>
+                    </div>
+                </div>
+            </section>
+
+
+            <!-- 3. CALL HISTORY -->
+            <section id="history" class="page hidden">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Call History</h2>
+                        <div class="filter-controls">
+                            <input id="call-search" class="inline-search" type="search"
+                                placeholder="Search farmer or phone number">
+                            <select id="call-status-filter" class="inline-select">
+                                <option value="all">All Statuses</option>
+                                <option value="completed">Completed</option>
+                                <option value="in progress">Connected</option>
+                                <option value="ringing">Waiting / Ringing</option>
+                                <option value="rejected">Rejected</option>
+                                <option value="missed">Missed</option>
                             </select>
                         </div>
-
-                        <div>
-                            <label>Land Area (Acres)</label>
-                            <input name="acres" type="number"
-                                   min="0.01" step="0.01" required>
-                        </div>
-
-                        <div>
-                            <label>Required Date</label>
-                            <input name="date" type="date" required>
-                        </div>
-
-                        <div class="full-width">
-                            <label>Call Notes</label>
-                            <textarea name="notes"
-                                      placeholder="Farmer requirements..."></textarea>
-                        </div>
-
                     </div>
 
-                    <button type="submit" class="primary-btn">
-                        Save Booking
-                    </button>
-
-                </form>
-
-            </div>
-        </section>
-
-
-        <!-- BOOKINGS -->
-        <section id="bookings" class="page hidden">
-            <div class="panel">
-                <h2>All Bookings</h2>
-
-                <div class="table-wrap">
-                    <table>
-                        <thead>
-                            <tr>
-                                <th>Farmer</th>
-                                <th>Phone</th>
-                                <th>Equipment</th>
-                                <th>Village</th>
-                                <th>Acres</th>
-                                <th>Date</th>
-                                <th>Status</th>
-                            </tr>
-                        </thead>
-                        <tbody id="booking-table"></tbody>
-                    </table>
+                    <div id="call-history"></div>
                 </div>
-            </div>
-        </section>
+            </section>
 
 
-        <!-- CALL HISTORY -->
-        <section id="history" class="page hidden">
-            <div class="panel">
-                <h2>Call History</h2>
-                <input id="call-search"
-                       placeholder="Search farmer or phone number">
+            <!-- 4. NEW BOOKING -->
+            <section id="booking" class="page hidden">
 
-                <div id="call-history"></div>
-            </div>
-        </section>
+                <div class="panel booking-panel">
 
+                    <h2>Farmer Equipment Booking Form</h2>
+                    <p>Collect farmer address, rental duration, and calculate total rental cost automatically. Malayalam
+                        names/addresses are converted to Hindi (Devanagari) for SMS confirmation.</p>
 
-        <!-- SMS -->
-        <section id="sms" class="page hidden">
-            <div class="panel">
-                <h2>SMS Confirmation Preview</h2>
-                <div id="sms-preview">
-                    No confirmation generated yet.
+                    <form id="booking-form">
+
+                        <div class="form-grid">
+
+                            <div>
+                                <label for="farmer-name">Farmer Name *</label>
+                                <input id="farmer-name" name="name" required
+                                    placeholder="Enter farmer name (Malayalam or English)">
+                            </div>
+
+                            <div>
+                                <label for="farmer-phone">Contact Number *</label>
+                                <input id="farmer-phone" name="phone" type="tel" pattern="[0-9]{10}" maxlength="10"
+                                    required placeholder="10-digit mobile number">
+                            </div>
+
+                            <div class="full-width">
+                                <label for="farmer-address">Complete Address *</label>
+                                <textarea id="farmer-address" name="address" required
+                                    placeholder="House name/number, street, landmark..." rows="2"></textarea>
+                            </div>
+
+                            <div>
+                                <label for="farmer-district">District *</label>
+                                <input id="farmer-district" name="district" required placeholder="Enter district">
+                            </div>
+
+                            <div>
+                                <label for="farmer-panchayat">Panchayat *</label>
+                                <input id="farmer-panchayat" name="panchayat" required placeholder="Enter panchayat">
+                            </div>
+
+                            <div>
+                                <label for="farmer-village">Village *</label>
+                                <input id="farmer-village" name="village" required placeholder="Enter village">
+                            </div>
+
+                            <div>
+                                <label for="farmer-pin">PIN Code *</label>
+                                <input id="farmer-pin" name="pin_code" type="text" pattern="[0-9]{6}" maxlength="6"
+                                    required placeholder="6-digit PIN code">
+                            </div>
+
+                            <div>
+                                <label for="farmer-equipment">Equipment Required *</label>
+                                <select id="farmer-equipment" name="equipment" class="equipment-select"
+                                    required></select>
+                            </div>
+
+                            <div>
+                                <label for="farmer-acres">Land Area (Acres)</label>
+                                <input id="farmer-acres" name="acres" type="number" min="0" step="0.01"
+                                    placeholder="Optional (e.g. 2.5)">
+                            </div>
+
+                            <div>
+                                <label for="farmer-booking-date">Booking Date *</label>
+                                <input id="farmer-booking-date" name="booking_date" type="date" required>
+                            </div>
+
+                            <div>
+                                <label for="farmer-start-date">Rental Start Date *</label>
+                                <input id="farmer-start-date" name="start_date" type="date" required>
+                            </div>
+
+                            <div>
+                                <label for="duration-preset">Number of Days Required *</label>
+                                <select id="duration-preset" name="duration_preset" required>
+                                    <option value="1">1 Day</option>
+                                    <option value="2">2 Days</option>
+                                    <option value="3">3 Days</option>
+                                    <option value="5">5 Days</option>
+                                    <option value="7">7 Days</option>
+                                    <option value="10">10 Days</option>
+                                    <option value="15">15 Days</option>
+                                    <option value="30">30 Days</option>
+                                    <option value="custom">Custom Duration</option>
+                                </select>
+                            </div>
+
+                            <div id="custom-days-wrap" class="hidden">
+                                <label for="farmer-custom-days">Custom Days (1–365) *</label>
+                                <input id="farmer-custom-days" type="number" min="1" max="365" value="1">
+                            </div>
+
+                            <div>
+                                <label for="farmer-end-date">Rental End Date (Auto-calculated)</label>
+                                <input id="farmer-end-date" name="end_date" type="date" readonly>
+                            </div>
+
+                            <div class="full-width">
+                                <div class="rental-summary-box">
+                                    <div>
+                                        <span>Daily Rental Price</span>
+                                        <strong id="summary-daily-rate">₹0 / day</strong>
+                                    </div>
+                                    <div>
+                                        <span>Number of Days</span>
+                                        <strong id="summary-days">1 Day</strong>
+                                    </div>
+                                    <div>
+                                        <span>Start Date</span>
+                                        <strong id="summary-start">—</strong>
+                                    </div>
+                                    <div>
+                                        <span>End Date</span>
+                                        <strong id="summary-end">—</strong>
+                                    </div>
+                                    <div class="summary-total-cell">
+                                        <span>Total Rental Amount</span>
+                                        <strong id="summary-total">₹0</strong>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="full-width">
+                                <label for="farmer-notes">Additional Requirements</label>
+                                <textarea id="farmer-notes" name="notes"
+                                    placeholder="Crop type, delivery instructions, Malayalam notes..."></textarea>
+                            </div>
+
+                        </div>
+
+                        <div class="form-actions">
+                            <button type="submit" class="primary-btn">
+                                Save Booking & Preview Hindi SMS
+                            </button>
+                            <button type="reset" class="secondary-btn" id="reset-booking-btn">
+                                Clear Form
+                            </button>
+                        </div>
+
+                    </form>
+
                 </div>
-                <p class="muted">Preview only. Actual SMS integration comes later.</p>
+            </section>
+
+
+            <!-- 5. BOOKINGS -->
+            <section id="bookings" class="page hidden">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>All Bookings</h2>
+                        <input id="booking-search" class="inline-search" type="search"
+                            placeholder="Search name, phone, booking ID, district...">
+                    </div>
+
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>ID</th>
+                                    <th>Farmer & Phone</th>
+                                    <th>Address</th>
+                                    <th>Equipment</th>
+                                    <th>Rental Period</th>
+                                    <th>Total</th>
+                                    <th>Status</th>
+                                    <th>Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody id="booking-table"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+
+            <!-- 6. SMS CONFIRMATION -->
+            <section id="sms" class="page hidden">
+
+                <div class="panel sms-composer-panel">
+                    <div class="panel-header">
+                        <div>
+                            <h2>Hindi SMS Confirmation Preview & Approval</h2>
+                            <p class="muted" id="sms-gateway-status">Checking SMS gateway configuration...</p>
+                        </div>
+                        <span class="badge badge-pending" id="sms-lang-badge">Malayalam → Hindi</span>
+                    </div>
+
+                    <div class="sms-composer-meta">
+                        <div>
+                            <label for="sms-booking-select">Select Booking</label>
+                            <select id="sms-booking-select"></select>
+                        </div>
+                        <div>
+                            <label for="sms-recipient-phone">Mobile Number</label>
+                            <input id="sms-recipient-phone" type="tel" readonly placeholder="Auto-filled from booking">
+                        </div>
+                        <div>
+                            <label for="sms-recipient-name">Farmer Name</label>
+                            <input id="sms-recipient-name" type="text" readonly placeholder="Auto-filled from booking">
+                        </div>
+                    </div>
+
+                    <label for="sms-preview">Message Text (Hindi / Devanagari — editable before sending)</label>
+                    <textarea id="sms-preview" rows="10"
+                        placeholder="Select a booking or save a new booking to generate the Hindi SMS confirmation..."></textarea>
+
+                    <div class="form-actions">
+                        <button type="button" class="primary-btn" id="send-sms-btn">
+                            Approve & Send Hindi SMS
+                        </button>
+                        <button type="button" class="secondary-btn" id="regenerate-sms-btn">
+                            Regenerate Hindi Text
+                        </button>
+                        <span id="sms-send-feedback" class="muted"></span>
+                    </div>
+                </div>
+
+                <div class="panel" style="margin-top: 22px;">
+                    <div class="panel-header">
+                        <h2>SMS Confirmation History</h2>
+                        <div class="filter-controls">
+                            <input id="sms-search" class="inline-search" type="search"
+                                placeholder="Search name, phone, booking ID...">
+                            <select id="sms-status-filter" class="inline-select">
+                                <option value="all">All Statuses</option>
+                                <option value="delivered">Delivered</option>
+                                <option value="sent">Sent</option>
+                                <option value="queued">Queued</option>
+                                <option value="failed">Failed</option>
+                                <option value="undelivered">Undelivered</option>
+                                <option value="not_sent">Not Sent</option>
+                            </select>
+                        </div>
+                    </div>
+
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Booking</th>
+                                    <th>Farmer</th>
+                                    <th>Mobile</th>
+                                    <th>Message (Hindi)</th>
+                                    <th>Language</th>
+                                    <th>Date & Time</th>
+                                    <th>Status</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="sms-history-table"></tbody>
+                        </table>
+                    </div>
+                </div>
+
+            </section>
+
+
+            <!-- 7. FARMER DETAILS -->
+            <section id="farmers" class="page hidden">
+                <div class="panel">
+                    <div class="panel-header">
+                        <h2>Farmer Details Directory</h2>
+                        <input id="farmer-search" class="inline-search" type="search"
+                            placeholder="Search name, phone, district, village...">
+                    </div>
+
+                    <div class="table-wrap">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th>Farmer Name</th>
+                                    <th>Contact Number</th>
+                                    <th>Full Address</th>
+                                    <th>District / Panchayat / Village</th>
+                                    <th>PIN</th>
+                                    <th>Bookings</th>
+                                    <th>Total Rental</th>
+                                    <th>Action</th>
+                                </tr>
+                            </thead>
+                            <tbody id="farmers-table"></tbody>
+                        </table>
+                    </div>
+                </div>
+            </section>
+
+        </main>
+
+
+        <!-- RIGHT STICKY PANEL: MULTIPLE INCOMING CALLS QUEUE -->
+        <aside class="incoming-panel" aria-label="Incoming Calls Queue">
+
+            <div class="incoming-panel-header">
+                <div>
+                    <h3>☎ Incoming Calls</h3>
+                    <p class="incoming-panel-sub">Arrival order (FIFO queue)</p>
+                </div>
+                <span class="queue-count-badge" id="queue-waiting-count">0</span>
             </div>
-        </section>
 
-    </main>
+            <div class="incoming-panel-body">
 
-</div>
+                <!-- ACTIVE CALL CARD (separate from Reject) -->
+                <div id="side-active-call-wrap" class="side-section hidden">
+                    <div class="side-section-label">ACTIVE CALL</div>
+                    <div class="side-active-card">
+                        <div class="side-call-top">
+                            <strong id="side-active-name">Unknown Farmer</strong>
+                            <span class="badge badge-connected">Connected</span>
+                        </div>
+                        <div class="side-call-phone" id="side-active-phone">—</div>
+                        <div class="side-call-timer">
+                            ⏱ Duration: <strong id="side-active-duration">00:00</strong>
+                        </div>
+                        <div class="side-call-actions">
+                            <button type="button" id="side-mute-btn" class="mute-btn side-btn">
+                                🎤 Mute
+                            </button>
+                            <button type="button" id="side-end-btn" class="end-call-btn side-btn">
+                                End Call
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- WAITING INCOMING CALLS QUEUE (1st, 2nd, 3rd...) -->
+                <div class="side-section">
+                    <div class="side-section-label">
+                        WAITING QUEUE
+                        <span id="side-waiting-meta">First caller on top</span>
+                    </div>
+                    <div id="side-waiting-list" class="side-queue-list">
+                        <div class="side-empty">
+                            No waiting farmer calls right now.
+                        </div>
+                    </div>
+                </div>
+
+                <!-- RECENT REJECTED / MISSED CALLS -->
+                <div class="side-section">
+                    <div class="side-section-label">RECENT MISSED / REJECTED</div>
+                    <div id="side-missed-list" class="side-missed-list">
+                        <div class="side-empty side-empty-sm">
+                            No recent missed or rejected calls.
+                        </div>
+                    </div>
+                </div>
+
+            </div>
+
+            <div class="incoming-panel-footer">
+                <button type="button" class="side-footer-btn" data-go="history">
+                    View Full Call History →
+                </button>
+            </div>
+
+        </aside>
+
+    </div>
+
+
+    <!-- EDIT BOOKING MODAL -->
+    <div id="edit-booking-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true"
+        aria-labelledby="edit-modal-title">
+        <div class="modal-card">
+            <div class="panel-header">
+                <h2 id="edit-modal-title">Edit Booking</h2>
+                <button type="button" class="secondary-btn" id="close-edit-modal">Close</button>
+            </div>
+
+            <form id="edit-booking-form">
+                <input type="hidden" id="edit-booking-id" name="id">
+
+                <div class="form-grid">
+                    <div>
+                        <label for="edit-name">Farmer Name *</label>
+                        <input id="edit-name" name="name" required>
+                    </div>
+                    <div>
+                        <label for="edit-phone">Contact Number *</label>
+                        <input id="edit-phone" name="phone" pattern="[0-9]{10}" maxlength="10" required>
+                    </div>
+                    <div class="full-width">
+                        <label for="edit-address">Complete Address *</label>
+                        <input id="edit-address" name="address" required>
+                    </div>
+                    <div>
+                        <label for="edit-district">District *</label>
+                        <input id="edit-district" name="district" required>
+                    </div>
+                    <div>
+                        <label for="edit-panchayat">Panchayat *</label>
+                        <input id="edit-panchayat" name="panchayat" required>
+                    </div>
+                    <div>
+                        <label for="edit-village">Village *</label>
+                        <input id="edit-village" name="village" required>
+                    </div>
+                    <div>
+                        <label for="edit-pin">PIN Code *</label>
+                        <input id="edit-pin" name="pin_code" pattern="[0-9]{6}" maxlength="6" required>
+                    </div>
+                    <div>
+                        <label for="edit-equipment">Equipment Required *</label>
+                        <select id="edit-equipment" name="equipment" class="equipment-select" required></select>
+                    </div>
+                    <div>
+                        <label for="edit-status">Status *</label>
+                        <select id="edit-status" name="status" required>
+                            <option value="Pending">Pending</option>
+                            <option value="Confirmed">Confirmed</option>
+                            <option value="In Progress">In Progress</option>
+                            <option value="Completed">Completed</option>
+                            <option value="Cancelled">Cancelled</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label for="edit-start">Rental Start Date *</label>
+                        <input id="edit-start" name="start_date" type="date" required>
+                    </div>
+                    <div>
+                        <label for="edit-days">Number of Days *</label>
+                        <input id="edit-days" name="number_of_days" type="number" min="1" max="365" required>
+                    </div>
+                    <div>
+                        <label for="edit-end">Rental End Date (Auto)</label>
+                        <input id="edit-end" name="end_date" type="date" readonly>
+                    </div>
+                    <div>
+                        <label for="edit-booking-date">Booking Date *</label>
+                        <input id="edit-booking-date" name="booking_date" type="date" required>
+                    </div>
+                    <div class="full-width">
+                        <label for="edit-notes">Additional Requirements</label>
+                        <textarea id="edit-notes" name="notes" rows="2"></textarea>
+                    </div>
+                </div>
+
+                <div class="form-actions">
+                    <button type="submit" class="primary-btn">Save Changes</button>
+                    <span class="inline-total" id="edit-total-display">₹0</span>
+                </div>
+            </form>
+        </div>
+    </div>
 
 </body>
+
 </html>

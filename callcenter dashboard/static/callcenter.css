@@ -1,0 +1,104 @@
+/* Incoming Calls Dropdown & Callcenter Page */
+
+.sidebar-menu {
+    width: 100%;
+}
+
+.nav-item-with-toggle {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.nav-item-with-toggle .nav-item {
+    flex: 1;
+}
+
+.dropdown-toggle {
+    display: flex;
+    justify-content: center;
+    align-items: center;
+    cursor: pointer;
+    background: transparent;
+    border: 0;
+    color: var(--vanilla-cream, #f2e8cf);
+    width: 34px;
+    height: 38px;
+    border-radius: 8px;
+    font-size: 16px;
+    flex-shrink: 0;
+}
+
+.dropdown-toggle:hover {
+    background-color: var(--sage-green, #6a994e);
+    color: #ffffff;
+}
+
+.submenu {
+    display: none;
+    flex-direction: column;
+    padding-left: 20px;
+    margin-top: 6px;
+    gap: 4px;
+}
+
+.submenu.show {
+    display: flex;
+}
+
+.submenu a {
+    text-decoration: none;
+    color: var(--vanilla-cream, #f2e8cf);
+    padding: 9px 12px;
+    display: block;
+    border-radius: 8px;
+    font-size: 13px;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.submenu a:hover,
+.submenu a.active {
+    background-color: var(--sage-green, #6a994e);
+    color: #ffffff;
+}
+
+/* Filter Pills for Callcenter & Incoming Calls views */
+
+.filter-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+
+.filter-tab {
+    text-decoration: none;
+    padding: 9px 16px;
+    border-radius: 999px;
+    background: var(--white, #ffffff);
+    color: var(--hunter-green, #386641);
+    border: 1px solid var(--border, #e3e4db);
+    font-size: 13px;
+    font-weight: 600;
+    transition: background-color 0.2s ease, color 0.2s ease;
+}
+
+.filter-tab:hover,
+.filter-tab.active {
+    background: var(--hunter-green, #386641);
+    color: var(--white, #ffffff);
+    border-color: var(--hunter-green, #386641);
+}
+
+.calls-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 16px;
+    margin-bottom: 22px;
+}
+
+@media (max-width: 768px) {
+    .calls-summary-grid {
+        grid-template-columns: 1fr;
+    }
+}
