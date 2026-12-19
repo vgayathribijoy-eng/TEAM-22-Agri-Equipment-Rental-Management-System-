@@ -1916,5 +1916,872 @@ def api_owner_export_csv():
     )
 
 
+# ---------------------------------------------------------------------------
+# Integrated Call Center Module APIs (Shared DB, Shared Auth, Shared Engine)
+# ---------------------------------------------------------------------------
+
+def _public_request_url() -> str:
+    public_base = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if public_base:
+        qs = f"?{request.query_string.decode('utf-8')}" if request.query_string else ""
+        return f"{public_base}{request.path}{qs}"
+    return request.url
+
+
+def _absolute_callback_url(path: str) -> str:
+    public_base = os.environ.get("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    if public_base:
+        return f"{public_base}{path}"
+    return request.url_root.rstrip("/") + path
+
+
+def _fetch_calls_enriched(db, where_sql: str = "", params: tuple | list = (), order_sql: str = "c.created_at DESC, c.id DESC", limit: int = 200):
+    rows = db.execute(
+        f"""
+        SELECT c.*,
+               COALESCE(
+                   NULLIF(NULLIF(TRIM(c.caller_name), ''), 'Unknown Farmer'),
+                   u.name,
+                   'Unknown Farmer'
+               ) AS display_name,
+               u.village_id AS farmer_village_id,
+               v.name AS farmer_village_name,
+               b.booking_code,
+               h.name AS handled_by_name
+        FROM calls c
+        LEFT JOIN users u ON u.id = c.farmer_id OR (c.farmer_id IS NULL AND u.phone = c.caller_phone AND u.role = 'customer')
+        LEFT JOIN villages v ON v.id = u.village_id
+        LEFT JOIN bookings b ON b.id = c.booking_id
+        LEFT JOIN users h ON h.id = c.handled_by
+        {where_sql}
+        ORDER BY {order_sql}
+        LIMIT {int(limit)}
+        """,
+        params,
+    ).fetchall()
+    return [dict(r) for r in rows]
+
+
+@app.get("/api/callcenter/overview")
+@roles_required("executive", "admin")
+def api_callcenter_overview():
+    db = get_db()
+    total_calls = db.execute("SELECT COUNT(*) FROM calls").fetchone()[0]
+    incoming_calls = db.execute("SELECT COUNT(*) FROM calls WHERE direction = 'inbound'").fetchone()[0]
+    answered_calls = db.execute("SELECT COUNT(*) FROM calls WHERE status IN ('completed', 'in_progress')").fetchone()[0]
+    missed_calls = db.execute("SELECT COUNT(*) FROM calls WHERE status IN ('missed', 'no_answer', 'rejected')").fetchone()[0]
+    waiting_calls = db.execute("SELECT COUNT(*) FROM calls WHERE status = 'ringing'").fetchone()[0]
+    call_bookings = db.execute("SELECT COUNT(*) FROM bookings WHERE source = 'callcenter' AND status != 'cancelled'").fetchone()[0]
+    call_revenue = db.execute(
+        "SELECT COALESCE(SUM(total_amount), 0) FROM bookings WHERE source = 'callcenter' AND status != 'cancelled'"
+    ).fetchone()[0]
+    sms_sent = db.execute(
+        "SELECT COUNT(*) FROM sms_messages WHERE status IN ('sent', 'delivered', 'queued')"
+    ).fetchone()[0]
+    sms_failed = db.execute(
+        "SELECT COUNT(*) FROM sms_messages WHERE status IN ('failed', 'undelivered', 'not_sent')"
+    ).fetchone()[0]
+
+    recent_calls = _fetch_calls_enriched(db, order_sql="c.id DESC", limit=8)
+    recent_bookings = [
+        dict(r) for r in db.execute(
+            """
+            SELECT b.id, b.booking_code, b.customer_id, b.farmer_name, b.farmer_phone,
+                   b.booking_date, b.end_date, b.start_time, b.end_time, b.total_amount,
+                   b.payment_status, b.status, b.source,
+                   v.name AS village_name, st.name_en AS service_name_en, m.unit_code
+            FROM bookings b
+            JOIN villages v ON v.id = b.village_id
+            JOIN service_types st ON st.id = b.service_type_id
+            JOIN machines m ON m.id = b.machine_id
+            WHERE b.source = 'callcenter'
+            ORDER BY b.id DESC
+            LIMIT 8
+            """
+        ).fetchall()
+    ]
+
+    return jsonify({
+        "kpis": {
+            "total_calls": total_calls,
+            "incoming_calls": incoming_calls,
+            "answered_calls": answered_calls,
+            "missed_calls": missed_calls,
+            "waiting_calls": waiting_calls,
+            "call_bookings": call_bookings,
+            "call_revenue": round(float(call_revenue or 0), 2),
+            "sms_sent": sms_sent,
+            "sms_failed": sms_failed,
+        },
+        "recent_calls": recent_calls,
+        "recent_bookings": recent_bookings,
+        "telephony": get_telephony_config_status(),
+        "sms_gateway": get_sms_gateway_status(),
+    })
+
+
+@app.get("/api/callcenter/calls/live")
+@roles_required("executive", "admin")
+def api_callcenter_live_calls():
+    """Return waiting and connected calls strictly in FIFO arrival order."""
+    db = get_db()
+    waiting = _fetch_calls_enriched(
+        db,
+        where_sql="WHERE c.status = 'ringing'",
+        order_sql="c.created_at ASC, c.id ASC",
+        limit=50,
+    )
+    connected = _fetch_calls_enriched(
+        db,
+        where_sql="WHERE c.status = 'in_progress'",
+        order_sql="COALESCE(c.answered_at, c.created_at) ASC, c.id ASC",
+        limit=20,
+    )
+    recent_missed = _fetch_calls_enriched(
+        db,
+        where_sql="WHERE c.status IN ('missed', 'rejected', 'no_answer', 'callback_requested')",
+        order_sql="COALESCE(c.ended_at, c.created_at) DESC, c.id DESC",
+        limit=8,
+    )
+    return jsonify({
+        "waiting_calls": waiting,
+        "connected_calls": connected,
+        "recent_missed_calls": recent_missed,
+        "server_time": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+    })
+
+
+@app.get("/api/callcenter/calls")
+@roles_required("executive", "admin")
+def api_callcenter_list_calls():
+    db = get_db()
+    status_filter = request.args.get("status", "").strip().lower()
+    direction_filter = request.args.get("direction", "").strip().lower()
+    query = request.args.get("q", "").strip().lower()
+
+    clauses = []
+    params = []
+    if status_filter and status_filter != "all":
+        clauses.append("c.status = ?")
+        params.append(status_filter)
+    if direction_filter in ("inbound", "outbound"):
+        clauses.append("c.direction = ?")
+        params.append(direction_filter)
+
+    where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+    calls = _fetch_calls_enriched(db, where_sql=where_sql, params=params, limit=250)
+    if query:
+        calls = [
+            c for c in calls
+            if query in (c.get("display_name") or "").lower()
+            or query in (c.get("caller_name") or "").lower()
+            or query in (c.get("caller_phone") or "").lower()
+            or query in (c.get("booking_code") or "").lower()
+            or query in (c.get("notes") or "").lower()
+        ]
+    return jsonify({"calls": calls})
+
+
+@app.post("/api/callcenter/calls")
+@roles_required("executive", "admin")
+def api_callcenter_create_call():
+    """Log an outbound callback or clearly labeled demo/manual call record."""
+    data = request.get_json(silent=True) or {}
+    phone = normalize_phone(data.get("phone", ""))
+    if not phone or len(phone) < 10:
+        return jsonify({"error": "Valid 10-digit phone number is required."}), 400
+
+    direction = str(data.get("direction", "inbound")).lower().strip()
+    if direction not in ("inbound", "outbound"):
+        direction = "inbound"
+
+    allowed_statuses = {
+        "ringing", "in_progress", "completed", "missed",
+        "rejected", "no_answer", "busy", "failed", "callback_requested",
+    }
+    status = str(data.get("status", "ringing")).lower().strip()
+    if status not in allowed_statuses:
+        status = "ringing"
+
+    tel_status = get_telephony_config_status()
+    source = str(data.get("source", "demo")).lower().strip()
+    if source == "twilio" and not tel_status["webhooks_ready"]:
+        source = "demo"
+    if source not in ("twilio", "demo"):
+        source = "demo"
+    is_simulated = 1 if source == "demo" else 0
+
+    db = get_db()
+    farmer = db.execute(
+        "SELECT id, name FROM users WHERE phone = ? AND role = 'customer'", (phone,)
+    ).fetchone()
+    farmer_id = farmer["id"] if farmer else None
+    caller_name = str(data.get("caller_name", "")).strip() or (farmer["name"] if farmer else "Unknown Farmer")
+    notes = str(data.get("notes", "")).strip()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    cur = db.execute(
+        """
+        INSERT INTO calls (
+            direction, farmer_id, caller_phone, caller_name, to_number,
+            status, source, is_simulated, handled_by, notes,
+            answered_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            direction, farmer_id, phone, caller_name,
+            tel_status.get("business_number", ""),
+            status, source, is_simulated, g.user["id"], notes,
+            now_str if status == "in_progress" else None,
+            now_str,
+        ),
+    )
+    db.commit()
+    rec = _fetch_calls_enriched(db, where_sql="WHERE c.id = ?", params=[cur.lastrowid], limit=1)
+    return jsonify({"call": rec[0] if rec else None, "is_demo": bool(is_simulated)}), 201
+
+
+@app.patch("/api/callcenter/calls/<int:call_id>")
+@roles_required("executive", "admin")
+def api_callcenter_update_call(call_id: int):
+    data = request.get_json(silent=True) or {}
+    db = get_db()
+    existing = db.execute("SELECT * FROM calls WHERE id = ?", (call_id,)).fetchone()
+    if not existing:
+        return jsonify({"error": "Call record not found."}), 404
+
+    allowed_statuses = {
+        "ringing", "in_progress", "completed", "missed",
+        "rejected", "no_answer", "busy", "failed", "callback_requested",
+    }
+    updates = ["handled_by = ?"]
+    params = [g.user["id"]]
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    if "status" in data:
+        new_status = str(data["status"]).lower().strip()
+        if new_status not in allowed_statuses:
+            return jsonify({"error": "Invalid call status."}), 400
+        updates.append("status = ?")
+        params.append(new_status)
+        if new_status == "in_progress":
+            updates.append("answered_at = COALESCE(answered_at, ?)")
+            params.append(now_str)
+        elif new_status in ("completed", "missed", "rejected", "no_answer", "busy", "failed"):
+            updates.append("ended_at = ?")
+            params.append(now_str)
+
+    if "duration_seconds" in data:
+        try:
+            updates.append("duration_seconds = ?")
+            params.append(max(0, int(data["duration_seconds"])))
+        except (ValueError, TypeError):
+            pass
+
+    if "notes" in data:
+        updates.append("notes = ?")
+        params.append(str(data["notes"]))
+
+    if "caller_name" in data and str(data["caller_name"]).strip():
+        updates.append("caller_name = ?")
+        params.append(str(data["caller_name"]).strip())
+
+    if "farmer_id" in data and data["farmer_id"]:
+        updates.append("farmer_id = ?")
+        params.append(int(data["farmer_id"]))
+
+    if "booking_id" in data and data["booking_id"]:
+        updates.append("booking_id = ?")
+        params.append(int(data["booking_id"]))
+
+    params.append(call_id)
+    db.execute(f"UPDATE calls SET {', '.join(updates)} WHERE id = ?", params)
+    db.commit()
+
+    rec = _fetch_calls_enriched(db, where_sql="WHERE c.id = ?", params=[call_id], limit=1)
+    return jsonify({"call": rec[0] if rec else None})
+
+
+@app.get("/api/callcenter/farmers/lookup")
+@roles_required("executive", "admin")
+def api_callcenter_farmer_lookup():
+    phone = normalize_phone(request.args.get("phone", ""))
+    if len(phone) != 10:
+        return jsonify({"error": "Enter a valid 10-digit mobile number."}), 400
+
+    db = get_db()
+    farmer = db.execute(
+        """
+        SELECT u.id, u.name, u.phone, u.role, u.village_id, u.address,
+               u.district, u.panchayat, u.pin_code, u.preferred_language,
+               u.created_at, v.name AS village_name, v.tehsil
+        FROM users u
+        LEFT JOIN villages v ON v.id = u.village_id
+        WHERE u.phone = ? AND u.role = 'customer'
+        LIMIT 1
+        """,
+        (phone,),
+    ).fetchone()
+
+    if not farmer:
+        return jsonify({"found": False, "phone": phone, "farmer": None, "bookings": [], "calls": []})
+
+    bookings = [
+        dict(r) for r in db.execute(
+            """
+            SELECT b.id, b.booking_code, b.booking_date, b.end_date, b.start_time, b.end_time,
+                   b.crop, b.quantity, b.billing_unit, b.total_amount, b.paid_amount,
+                   b.payment_method, b.payment_status, b.status, b.source,
+                   st.name_en AS service_name_en, m.unit_code, v.name AS village_name
+            FROM bookings b
+            JOIN service_types st ON st.id = b.service_type_id
+            JOIN machines m ON m.id = b.machine_id
+            JOIN villages v ON v.id = b.village_id
+            WHERE b.customer_id = ?
+            ORDER BY b.booking_date DESC, b.id DESC
+            LIMIT 25
+            """,
+            (farmer["id"],),
+        ).fetchall()
+    ]
+    for b in bookings:
+        b["due_amount"] = round(max(0.0, float(b["total_amount"]) - float(b["paid_amount"])), 2)
+
+    recent_calls = _fetch_calls_enriched(
+        db, where_sql="WHERE c.caller_phone = ?", params=[phone], limit=10
+    )
+    return jsonify({
+        "found": True,
+        "phone": phone,
+        "farmer": dict(farmer),
+        "bookings": bookings,
+        "calls": recent_calls,
+    })
+
+
+@app.post("/api/callcenter/farmers")
+@roles_required("executive", "admin")
+def api_callcenter_register_farmer():
+    """Register a new farmer (or update address) inside the SHARED users table."""
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "")).strip()
+    phone = normalize_phone(data.get("phone", ""))
+    village_id = data.get("village_id")
+    address = str(data.get("address", "")).strip()
+    district = str(data.get("district", "")).strip()
+    panchayat = str(data.get("panchayat", "")).strip()
+    pin_code = str(data.get("pin_code", "")).strip()
+    preferred_language = str(data.get("preferred_language", "Malayalam")).strip() or "Malayalam"
+
+    if len(name) < 2:
+        return jsonify({"error": "Farmer name is required."}), 400
+    if len(phone) != 10:
+        return jsonify({"error": "Valid 10-digit mobile number is required."}), 400
+    if pin_code and not re.match(r"^[0-9]{6}$", pin_code):
+        return jsonify({"error": "PIN code must be 6 digits."}), 400
+    if not village_id:
+        return jsonify({"error": "Please select a village."}), 400
+
+    db = get_db()
+    village = db.execute("SELECT id, name FROM villages WHERE id = ?", (int(village_id),)).fetchone()
+    if not village:
+        return jsonify({"error": "Selected village not found."}), 400
+
+    existing = db.execute("SELECT id, role FROM users WHERE phone = ?", (phone,)).fetchone()
+    if existing:
+        if existing["role"] != "customer":
+            return jsonify({"error": "This phone belongs to a staff account."}), 409
+        db.execute(
+            """
+            UPDATE users
+            SET name = ?, village_id = ?, address = ?, district = ?,
+                panchayat = ?, pin_code = ?, preferred_language = ?
+            WHERE id = ?
+            """,
+            (name, int(village_id), address, district, panchayat, pin_code, preferred_language, existing["id"]),
+        )
+        farmer_id = existing["id"]
+        created = False
+    else:
+        default_pass = str(data.get("password") or phone[-4:]).strip()
+        if len(default_pass) < 4:
+            default_pass = "1234"
+        cur = db.execute(
+            """
+            INSERT INTO users (
+                username, phone, name, role, village_id,
+                address, district, panchayat, pin_code, preferred_language, password_hash
+            ) VALUES (NULL, ?, ?, 'customer', ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                phone, name, int(village_id),
+                address, district, panchayat, pin_code, preferred_language,
+                generate_password_hash(default_pass),
+            ),
+        )
+        farmer_id = cur.lastrowid
+        created = True
+
+    # Link any unlinked call records for this phone number
+    db.execute(
+        "UPDATE calls SET farmer_id = ?, caller_name = ? WHERE caller_phone = ? AND (farmer_id IS NULL OR caller_name = 'Unknown Farmer')",
+        (farmer_id, name, phone),
+    )
+    db.commit()
+
+    row = db.execute(
+        """
+        SELECT u.id, u.name, u.phone, u.role, u.village_id, u.address,
+               u.district, u.panchayat, u.pin_code, u.preferred_language,
+               v.name AS village_name, v.tehsil
+        FROM users u
+        LEFT JOIN villages v ON v.id = u.village_id
+        WHERE u.id = ?
+        """,
+        (farmer_id,),
+    ).fetchone()
+    return jsonify({
+        "created": created,
+        "farmer": dict(row),
+        "message": "Farmer registered in shared database." if created else "Farmer profile updated.",
+    }), (201 if created else 200)
+
+
+@app.post("/api/callcenter/bookings")
+@roles_required("executive", "admin")
+def api_callcenter_create_booking():
+    """Create a booking through the Call Center using the EXACT shared booking engine & tables."""
+    data = request.get_json(silent=True) or {}
+    db = get_db()
+
+    service_code = str(data.get("service_code", "")).strip()
+    booking_date = str(data.get("booking_date", "")).strip()
+    start_time = str(data.get("start_time", "07:00")).strip()
+    crop = str(data.get("crop", "Wheat")).strip()
+    payment_method = str(data.get("payment_method", "COD")).upper().strip()
+    field_notes = str(data.get("field_notes", "")).strip()
+    address = str(data.get("address", "")).strip()
+    district = str(data.get("district", "")).strip()
+    panchayat = str(data.get("panchayat", "")).strip()
+    pin_code = str(data.get("pin_code", "")).strip()
+    tool_category = data.get("tool_category") or None
+    pref_machine_id = data.get("machine_id") or None
+    pref_operator_id = data.get("operator_id") or None
+    req_hours = data.get("requested_hours") or None
+    call_id = int(data["call_id"]) if data.get("call_id") else None
+
+    farmer_name = str(data.get("farmer_name", "")).strip()
+    farmer_phone = normalize_phone(data.get("farmer_phone", ""))
+    village_id = data.get("village_id")
+
+    if len(farmer_name) < 2:
+        return jsonify({"error": "Farmer name is required."}), 400
+    if len(farmer_phone) != 10:
+        return jsonify({"error": "Valid 10-digit contact number is required."}), 400
+    if pin_code and not re.match(r"^[0-9]{6}$", pin_code):
+        return jsonify({"error": "PIN code must be 6 digits."}), 400
+    if not village_id:
+        return jsonify({"error": "Please select a village."}), 400
+    if payment_method not in ("UPI", "COD"):
+        return jsonify({"error": "Payment method must be UPI or COD."}), 400
+
+    try:
+        datetime.strptime(booking_date, "%Y-%m-%d")
+        quantity = float(data.get("quantity", 0))
+        land_acres = float(data.get("land_acres", 0) or 0)
+        if quantity <= 0:
+            raise ValueError("Quantity must be greater than zero.")
+    except (ValueError, TypeError) as exc:
+        return jsonify({"error": f"Invalid booking details: {exc}"}), 400
+
+    service = db.execute("SELECT * FROM service_types WHERE code = ?", (service_code,)).fetchone()
+    if not service:
+        return jsonify({"error": "Invalid equipment service selected."}), 400
+
+    village = db.execute("SELECT * FROM villages WHERE id = ?", (int(village_id),)).fetchone()
+    if not village:
+        return jsonify({"error": "Invalid village selected."}), 400
+
+    if service["pricing_unit"] == "acre" and land_acres <= 0:
+        land_acres = quantity
+    if land_acres <= 0:
+        land_acres = 1.0
+
+    # Find or create farmer inside shared users table
+    try:
+        db.execute("BEGIN IMMEDIATE")
+
+        farmer_row = db.execute(
+            "SELECT id, role FROM users WHERE phone = ?", (farmer_phone,)
+        ).fetchone()
+        if farmer_row:
+            customer_id = farmer_row["id"]
+            if farmer_row["role"] == "customer":
+                db.execute(
+                    """
+                    UPDATE users
+                    SET name = ?, village_id = ?,
+                        address = CASE WHEN ? != '' THEN ? ELSE address END,
+                        district = CASE WHEN ? != '' THEN ? ELSE district END,
+                        panchayat = CASE WHEN ? != '' THEN ? ELSE panchayat END,
+                        pin_code = CASE WHEN ? != '' THEN ? ELSE pin_code END
+                    WHERE id = ?
+                    """,
+                    (farmer_name, village["id"], address, address, district, district, panchayat, panchayat, pin_code, pin_code, customer_id),
+                )
+        else:
+            cur_u = db.execute(
+                """
+                INSERT INTO users (
+                    username, phone, name, role, village_id,
+                    address, district, panchayat, pin_code, preferred_language, password_hash
+                ) VALUES (NULL, ?, ?, 'customer', ?, ?, ?, ?, ?, 'Malayalam', ?)
+                """,
+                (
+                    farmer_phone, farmer_name, village["id"],
+                    address, district, panchayat, pin_code,
+                    generate_password_hash(farmer_phone[-4:]),
+                ),
+            )
+            customer_id = cur_u.lastrowid
+
+        check = check_slot_options(
+            db,
+            service_row=service,
+            booking_date=booking_date,
+            start_time=start_time,
+            quantity=quantity,
+            requested_hours=float(req_hours) if req_hours else None,
+            preferred_machine_id=int(pref_machine_id) if pref_machine_id else None,
+            preferred_tool_category=tool_category,
+            preferred_operator_id=int(pref_operator_id) if pref_operator_id else None,
+        )
+        if not check["available"]:
+            db.rollback()
+            return jsonify({"error": check["reason"], "availability": check}), 409
+
+        selected_machine = check["selected_machine"]
+        selected_tractor = check["selected_tractor"]
+        selected_operator = check["selected_operator"]
+        pricing = check["pricing"]
+        season = determine_season(booking_date)
+        booking_code = generate_booking_code(db, booking_date)
+        unit = pricing["billing_unit"]
+
+        hours_logged = quantity if unit == "hour" else (check["duration_hours"] if unit == "acre" else 0.0)
+        acres_logged = quantity if unit == "acre" else land_acres
+        days_logged = quantity if unit == "day" else 0.0
+
+        cur = db.execute(
+            """
+            INSERT INTO bookings (
+                booking_code, customer_id, farmer_name, farmer_phone, village_id,
+                crop, season, land_acres, service_type_id, machine_id,
+                coupled_tractor_id, operator_id, booking_date, end_date,
+                start_time, end_time, duration_hours, billing_unit, quantity,
+                hours_logged, acres_logged, days_logged, rate, subtotal,
+                deposit_amount, total_amount, payment_method, payment_status,
+                paid_amount, upi_ref, status, field_notes,
+                address, district, panchayat, pin_code, source, call_id
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', 0, '', 'confirmed', ?, ?, ?, ?, ?, 'callcenter', ?)
+            """,
+            (
+                booking_code, customer_id, farmer_name, farmer_phone, village["id"],
+                crop, season, land_acres, service["id"], selected_machine["id"],
+                selected_tractor["id"] if selected_tractor else None,
+                selected_operator["id"] if selected_operator else None,
+                booking_date, check["end_date"], check["start_time"], check["end_time"],
+                check["duration_hours"], unit, quantity,
+                hours_logged, acres_logged, days_logged,
+                pricing["rate"], pricing["subtotal"], pricing["deposit_amount"], pricing["total_amount"],
+                payment_method, field_notes,
+                address, district, panchayat, pin_code, call_id,
+            ),
+        )
+        booking_id = cur.lastrowid
+
+        if call_id:
+            db.execute(
+                """
+                UPDATE calls
+                SET booking_id = ?, farmer_id = ?, caller_name = ?, handled_by = ?
+                WHERE id = ?
+                """,
+                (booking_id, customer_id, farmer_name, g.user["id"], call_id),
+            )
+
+        full_booking = fetch_full_booking(db, booking_id)
+        hindi_msg = build_booking_confirmation_hindi(full_booking)
+        src_lang = detect_source_language(full_booking)
+        db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+    return jsonify({
+        "booking": full_booking,
+        "sms_preview": {
+            "booking_id": booking_id,
+            "booking_code": full_booking["booking_code"],
+            "farmer_name": farmer_name,
+            "phone": farmer_phone,
+            "message_hindi": hindi_msg,
+            "source_language": src_lang,
+            "target_language": "Hindi",
+        },
+        "message": f"Booking {full_booking['booking_code']} saved to shared database. Review the Hindi SMS preview before sending.",
+    }), 201
+
+
+@app.post("/api/callcenter/sms/preview")
+@roles_required("executive", "admin")
+def api_callcenter_sms_preview():
+    data = request.get_json(silent=True) or {}
+    booking_id = data.get("booking_id")
+    if not booking_id:
+        return jsonify({"error": "booking_id is required."}), 400
+    db = get_db()
+    booking = fetch_full_booking(db, int(booking_id))
+    if not booking:
+        return jsonify({"error": "Booking not found."}), 404
+    return jsonify({
+        "booking_id": booking["id"],
+        "booking_code": booking["booking_code"],
+        "farmer_name": booking["farmer_name"],
+        "phone": booking["farmer_phone"],
+        "message_hindi": build_booking_confirmation_hindi(booking),
+        "source_language": detect_source_language(booking),
+        "target_language": "Hindi",
+        "gateway": get_sms_gateway_status(),
+    })
+
+
+@app.post("/api/callcenter/sms/send")
+@roles_required("executive", "admin")
+def api_callcenter_sms_send():
+    """Approve & send Hindi SMS via live gateway. Reports 'not_sent' honestly if unconfigured."""
+    data = request.get_json(silent=True) or {}
+    booking_id = data.get("booking_id")
+    custom_message = str(data.get("message_hindi", "")).strip()
+
+    db = get_db()
+    booking = fetch_full_booking(db, int(booking_id)) if booking_id else None
+    if booking_id and not booking:
+        return jsonify({"error": "Booking not found."}), 404
+
+    if booking:
+        phone = booking["farmer_phone"]
+        name = booking["farmer_name"]
+        recipient_user_id = booking["customer_id"]
+        src_lang = detect_source_language(booking)
+        message_hindi = custom_message or build_booking_confirmation_hindi(booking)
+    else:
+        phone = normalize_phone(data.get("phone", ""))
+        name = str(data.get("farmer_name", "")).strip()
+        recipient_user_id = None
+        src_lang = str(data.get("source_language", "Malayalam")).strip() or "Malayalam"
+        message_hindi = custom_message
+
+    if len(phone) != 10:
+        return jsonify({"error": "Valid 10-digit farmer mobile number is required."}), 400
+    if not message_hindi:
+        return jsonify({"error": "SMS message text cannot be empty."}), 400
+
+    callback_url = _absolute_callback_url("/webhooks/twilio/sms-status")
+    sms_rec = dispatch_hindi_sms(
+        db,
+        phone=phone,
+        name=name,
+        message_hindi=message_hindi,
+        message_type="booking_confirmation",
+        booking_id=booking["id"] if booking else None,
+        recipient_user_id=recipient_user_id,
+        source_language=src_lang,
+        status_callback_url=callback_url,
+        strict_real=True,
+    )
+    if booking and sms_rec["status"] in ("sent", "queued", "delivered"):
+        db.execute(
+            "UPDATE bookings SET sms_sent_at = datetime('now', 'localtime') WHERE id = ?",
+            (booking["id"],),
+        )
+    db.commit()
+
+    ok = sms_rec["status"] in ("sent", "queued", "delivered")
+    return jsonify({
+        "sms": sms_rec,
+        "status": sms_rec["status"],
+        "error": sms_rec.get("error_message") or None,
+    }), (200 if ok else 400)
+
+
+@app.post("/api/callcenter/sms/<int:sms_id>/resend")
+@roles_required("executive", "admin")
+def api_callcenter_sms_resend(sms_id: int):
+    db = get_db()
+    row = db.execute("SELECT * FROM sms_messages WHERE id = ?", (sms_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "SMS record not found."}), 404
+
+    callback_url = _absolute_callback_url("/webhooks/twilio/sms-status")
+    sms_rec = dispatch_hindi_sms(
+        db,
+        phone=row["recipient_phone"],
+        name=row["recipient_name"],
+        message_hindi=row["message_hindi"],
+        message_type=row["message_type"],
+        booking_id=row["booking_id"],
+        recipient_user_id=row["recipient_user_id"],
+        source_language=row["source_language"] if "source_language" in row.keys() else "English/Hindi",
+        status_callback_url=callback_url,
+        strict_real=True,
+    )
+    db.commit()
+    ok = sms_rec["status"] in ("sent", "queued", "delivered")
+    return jsonify({
+        "sms": sms_rec,
+        "status": sms_rec["status"],
+        "error": sms_rec.get("error_message") or None,
+    }), (200 if ok else 400)
+
+
+# ---------------------------------------------------------------------------
+# Twilio Cloud Telephony Endpoints & Signed Webhooks
+# ---------------------------------------------------------------------------
+
+@app.get("/api/telephony/token")
+@roles_required("executive", "admin")
+def api_telephony_token():
+    payload, error = generate_voice_access_token()
+    if error:
+        return jsonify({"error": error, "config": get_telephony_config_status()}), 400
+    return jsonify(payload)
+
+
+@app.post("/api/telephony/calls/<call_sid>/end")
+@roles_required("executive", "admin")
+def api_telephony_end_call(call_sid: str):
+    ok, result = end_twilio_call(call_sid)
+    if not ok:
+        return jsonify({"error": result}), 400
+    db = get_db()
+    db.execute(
+        "UPDATE calls SET status = 'completed', ended_at = datetime('now', 'localtime'), handled_by = ? WHERE call_sid = ?",
+        (g.user["id"], call_sid),
+    )
+    db.commit()
+    return jsonify({"message": "Call ended", "status": result})
+
+
+@app.post("/webhooks/twilio/voice")
+def twilio_voice_webhook():
+    form_data = request.form.to_dict()
+    signature = request.headers.get("X-Twilio-Signature", "")
+    if not verify_twilio_signature(_public_request_url(), form_data, signature):
+        return Response("Invalid Twilio signature", status=403)
+
+    call_sid = form_data.get("CallSid", "").strip()
+    from_number = form_data.get("From", "").strip()
+    to_number = form_data.get("To", "").strip()
+    phone = normalize_phone(from_number) or from_number
+
+    db = get_db()
+    farmer = db.execute(
+        "SELECT id, name FROM users WHERE phone = ? AND role = 'customer'", (phone,)
+    ).fetchone()
+    farmer_id = farmer["id"] if farmer else None
+    caller_name = farmer["name"] if farmer else "Unknown Farmer"
+
+    existing = db.execute("SELECT id FROM calls WHERE call_sid = ?", (call_sid,)).fetchone() if call_sid else None
+    if not existing:
+        db.execute(
+            """
+            INSERT INTO calls (
+                call_sid, direction, farmer_id, caller_phone, caller_name,
+                to_number, status, source, is_simulated, duration_seconds
+            ) VALUES (?, 'inbound', ?, ?, ?, ?, 'ringing', 'twilio', 0, 0)
+            """,
+            (call_sid or None, farmer_id, phone, caller_name, to_number),
+        )
+        db.commit()
+
+    tel_status = get_telephony_config_status()
+    if not tel_status["webhooks_ready"]:
+        return Response(build_reject_twiml(), mimetype="text/xml")
+
+    dial_status_url = _absolute_callback_url("/webhooks/twilio/dial-status")
+    twiml = build_incoming_call_twiml(
+        client_identity=tel_status["client_identity"],
+        dial_status_url=dial_status_url,
+    )
+    return Response(twiml, mimetype="text/xml")
+
+
+@app.post("/webhooks/twilio/dial-status")
+def twilio_dial_status_webhook():
+    form_data = request.form.to_dict()
+    signature = request.headers.get("X-Twilio-Signature", "")
+    if not verify_twilio_signature(_public_request_url(), form_data, signature):
+        return Response("Invalid Twilio signature", status=403)
+
+    call_sid = form_data.get("CallSid", "").strip()
+    dial_status = form_data.get("DialCallStatus", "").lower()
+    duration = int(form_data.get("DialCallDuration") or form_data.get("CallDuration") or 0)
+    status_map = {
+        "completed": "completed",
+        "answered": "completed",
+        "no-answer": "missed",
+        "busy": "busy",
+        "failed": "failed",
+        "canceled": "missed",
+    }
+    mapped = status_map.get(dial_status, "completed")
+    if call_sid:
+        db = get_db()
+        db.execute(
+            "UPDATE calls SET status = ?, duration_seconds = ?, ended_at = datetime('now', 'localtime') WHERE call_sid = ?",
+            (mapped, duration, call_sid),
+        )
+        db.commit()
+    return Response('<?xml version="1.0" encoding="UTF-8"?><Response/>', mimetype="text/xml")
+
+
+@app.post("/webhooks/twilio/sms-status")
+def twilio_sms_status_webhook():
+    form_data = request.form.to_dict()
+    signature = request.headers.get("X-Twilio-Signature", "")
+    if not verify_twilio_signature(_public_request_url(), form_data, signature):
+        return Response("Invalid Twilio signature", status=403)
+
+    message_sid = form_data.get("MessageSid", "").strip()
+    raw_status = form_data.get("MessageStatus", "").lower()
+    error_code = form_data.get("ErrorCode", "").strip()
+    status_map = {
+        "queued": "queued",
+        "accepted": "queued",
+        "sending": "queued",
+        "sent": "sent",
+        "delivered": "delivered",
+        "undelivered": "undelivered",
+        "failed": "failed",
+    }
+    mapped = status_map.get(raw_status, "queued")
+    if message_sid:
+        db = get_db()
+        err = f"Twilio error code: {error_code}" if error_code else ""
+        db.execute(
+            """
+            UPDATE sms_messages
+            SET status = ?,
+                error_message = CASE WHEN ? != '' THEN ? ELSE error_message END,
+                updated_at = datetime('now', 'localtime')
+            WHERE provider_ref = ?
+            """,
+            (mapped, err, err, message_sid),
+        )
+        db.commit()
+    return ("", 204)
+
+
 if __name__ == "__main__":
     app.run(debug=True, port=5001)

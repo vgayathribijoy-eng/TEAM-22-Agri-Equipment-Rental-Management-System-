@@ -1,0 +1,505 @@
+{% extends "base.html" %}
+{% block title %}Call Center — Dharti Agri Rentals{% endblock %}
+
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/callcenter.css') }}" />
+<script src="https://cdn.jsdelivr.net/npm/@twilio/voice-sdk@2.12.1/dist/twilio.min.js" defer></script>
+{% endblock %}
+
+{% block content %}
+<div class="cc-shell">
+  <!-- LEFT / CENTER CALL CENTER WORKSPACE -->
+  <div class="cc-main">
+    <div class="page-header">
+      <div>
+        <h1>Call Center Console</h1>
+        <p>Manage incoming farmer calls, look up or register farmers, book equipment with live availability, and send Hindi SMS confirmations.</p>
+      </div>
+      <div class="flex gap-1" style="flex-wrap:wrap;align-items:center;">
+        <span id="cc-telephony-badge" class="badge badge-amber">Telephony: Checking...</span>
+        <button type="button" id="cc-connect-voice" class="btn btn-primary btn-sm" disabled>Connect Live Phone</button>
+        <a href="/availability" class="btn btn-outline btn-sm">Live Schedule</a>
+      </div>
+    </div>
+
+    <!-- Active Connected Call Banner + Quick In-Call Booking Action -->
+    <div id="cc-active-banner" class="cc-active-banner hidden">
+      <div>
+        <div class="cc-active-eyebrow">
+          <span>CONNECTED CALL</span>
+          <span class="badge badge-green" id="cc-active-source">LIVE</span>
+        </div>
+        <h2 id="cc-active-name">Unknown Farmer</h2>
+        <div class="cc-active-meta">
+          <span id="cc-active-phone">—</span>
+          <span>•</span>
+          <span id="cc-active-timer">00:00</span>
+        </div>
+      </div>
+      <div class="flex gap-1" style="flex-wrap:wrap;">
+        <button type="button" id="cc-banner-lookup" class="btn btn-white btn-sm">Lookup Farmer</button>
+        <button type="button" id="cc-banner-book" class="btn btn-accent btn-sm">Book for Caller</button>
+        <button type="button" id="cc-banner-mute" class="btn btn-outline btn-sm">Mute</button>
+        <button type="button" id="cc-banner-end" class="btn btn-danger btn-sm">End Call</button>
+      </div>
+    </div>
+
+    <!-- KPI Strip -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">Total Calls</div>
+        <div class="kpi-value" id="cc-kpi-total">0</div>
+        <div class="kpi-sub" id="cc-kpi-incoming">0 incoming</div>
+      </div>
+      <div class="kpi-card green">
+        <div class="kpi-label">Answered</div>
+        <div class="kpi-value" id="cc-kpi-answered">0</div>
+        <div class="kpi-sub" id="cc-kpi-waiting">0 waiting now</div>
+      </div>
+      <div class="kpi-card red">
+        <div class="kpi-label">Missed / Rejected</div>
+        <div class="kpi-value" id="cc-kpi-missed">0</div>
+        <div class="kpi-sub">Callback available</div>
+      </div>
+      <div class="kpi-card accent">
+        <div class="kpi-label">Call Bookings</div>
+        <div class="kpi-value" id="cc-kpi-bookings">0</div>
+        <div class="kpi-sub" id="cc-kpi-revenue">₹0 total value</div>
+      </div>
+      <div class="kpi-card green">
+        <div class="kpi-label">Hindi SMS Sent</div>
+        <div class="kpi-value" id="cc-kpi-sms">0</div>
+        <div class="kpi-sub" id="cc-kpi-sms-fail">0 pending/failed</div>
+      </div>
+    </div>
+
+    <div id="cc-config-banner" class="alert alert-warning hidden"></div>
+
+    <!-- Workspace Tabs -->
+    <div class="tabs" id="cc-tabs">
+      <button type="button" class="tab-btn active" data-tab="cc-overview">Overview</button>
+      <button type="button" class="tab-btn" data-tab="cc-incoming">Incoming Calls</button>
+      <button type="button" class="tab-btn" data-tab="cc-history">Call History</button>
+      <button type="button" class="tab-btn" data-tab="cc-farmers">Farmer Lookup</button>
+      <button type="button" class="tab-btn" data-tab="cc-booking">New Booking</button>
+      <button type="button" class="tab-btn" data-tab="cc-bookings">Bookings</button>
+      <button type="button" class="tab-btn" data-tab="cc-sms">Hindi SMS</button>
+    </div>
+
+    <!-- 1. OVERVIEW -->
+    <div id="cc-overview" class="tab-panel active">
+      <div class="grid-2" style="align-items:start;">
+        <div class="card">
+          <div class="card-title">
+            <span>Recent Call Activity</span>
+            <button type="button" class="btn btn-outline btn-sm" data-cc-tab="cc-history">View All</button>
+          </div>
+          <div id="cc-recent-calls" class="cc-list">
+            <div class="empty-state">No calls logged yet.</div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-title">
+            <span>Recent Call Center Bookings</span>
+            <button type="button" class="btn btn-primary btn-sm" data-cc-tab="cc-booking">+ New Booking</button>
+          </div>
+          <div id="cc-recent-bookings" class="cc-list">
+            <div class="empty-state">No call-center bookings yet.</div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 2. INCOMING CALLS -->
+    <div id="cc-incoming" class="tab-panel">
+      <div class="card mb-2">
+        <div class="flex-between" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <h2 class="card-title" style="margin:0;">Browser Telephony &amp; Queue</h2>
+            <p class="field-hint" id="cc-telephony-detail" style="margin:4px 0 0;">Checking Twilio configuration...</p>
+          </div>
+          <div class="flex gap-1" style="flex-wrap:wrap;">
+            <button type="button" id="cc-demo-call-btn" class="btn btn-outline btn-sm" title="Adds a demo call record marked DEMO for testing when Twilio credentials are not set">
+              Add Demo Call (Testing)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-title">
+          <span>Waiting Incoming Calls (Arrival Order)</span>
+          <span class="badge badge-amber" id="cc-waiting-count-main">0 waiting</span>
+        </div>
+        <div id="cc-incoming-list" class="cc-queue-grid">
+          <div class="empty-state">No waiting calls right now.</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. CALL HISTORY -->
+    <div id="cc-history" class="tab-panel">
+      <div class="card">
+        <div class="filter-bar">
+          <div class="form-group">
+            <label for="ch-q">Search</label>
+            <input id="ch-q" type="search" placeholder="Farmer, phone, booking code, notes..." />
+          </div>
+          <div class="form-group">
+            <label for="ch-status">Status</label>
+            <select id="ch-status">
+              <option value="all">All Statuses</option>
+              <option value="ringing">Waiting / Ringing</option>
+              <option value="in_progress">Connected</option>
+              <option value="completed">Completed</option>
+              <option value="missed">Missed</option>
+              <option value="rejected">Rejected</option>
+              <option value="callback_requested">Callback Requested</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="ch-dir">Direction</label>
+            <select id="ch-dir">
+              <option value="all">All Directions</option>
+              <option value="inbound">Inbound</option>
+              <option value="outbound">Outbound (Callback)</option>
+            </select>
+          </div>
+        </div>
+        <div id="cc-history-wrap" class="table-wrap">
+          <div class="empty-state">Loading call history...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 4. FARMER LOOKUP & REGISTRATION -->
+    <div id="cc-farmers" class="tab-panel">
+      <div class="grid-2" style="align-items:start;">
+        <div class="card">
+          <h2 class="card-title">Search Farmer by Phone</h2>
+          <form id="cc-lookup-form" class="flex gap-1" style="margin-bottom:14px;">
+            <input id="cc-lookup-phone" type="tel" maxlength="13" required placeholder="Enter 10-digit mobile number" />
+            <button type="submit" class="btn btn-primary">Search</button>
+          </form>
+          <div id="cc-lookup-result" class="empty-state">
+            Search any farmer mobile number to fetch their shared Dharti Agri Rentals profile, village, and booking history.
+          </div>
+        </div>
+
+        <div class="card">
+          <h2 class="card-title">Register / Update Farmer (Shared DB)</h2>
+          <p class="field-hint" style="margin:-6px 0 12px;">Saved directly to the main <code>users</code> table — instantly visible in Admin Console and usable for farmer login.</p>
+          <form id="cc-farmer-form" class="form-grid">
+            <div class="form-group">
+              <label for="cf-name">Farmer Name *</label>
+              <input id="cf-name" type="text" required placeholder="Name (Malayalam, Hindi, or English)" />
+            </div>
+            <div class="form-group">
+              <label for="cf-phone">Mobile Number *</label>
+              <input id="cf-phone" type="tel" maxlength="10" pattern="[0-9]{10}" required placeholder="10-digit mobile" />
+            </div>
+            <div class="form-group">
+              <label for="cf-village">Service Village *</label>
+              <select id="cf-village" class="cc-village-select" required></select>
+            </div>
+            <div class="form-group">
+              <label for="cf-lang">Preferred Call Language</label>
+              <select id="cf-lang">
+                <option value="Malayalam">Malayalam</option>
+                <option value="Hindi">Hindi</option>
+                <option value="English">English</option>
+              </select>
+            </div>
+            <div class="form-group full">
+              <label for="cf-address">Complete Address</label>
+              <input id="cf-address" type="text" placeholder="House name, street, landmark" />
+            </div>
+            <div class="form-group">
+              <label for="cf-district">District</label>
+              <input id="cf-district" type="text" placeholder="e.g. Indore / Kottayam" />
+            </div>
+            <div class="form-group">
+              <label for="cf-panchayat">Panchayat</label>
+              <input id="cf-panchayat" type="text" placeholder="Enter panchayat" />
+            </div>
+            <div class="form-group">
+              <label for="cf-pin">PIN Code</label>
+              <input id="cf-pin" type="text" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit PIN (optional)" />
+            </div>
+            <div class="form-group" style="justify-content:flex-end;">
+              <button type="submit" class="btn btn-accent">Save Farmer Profile</button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5. NEW BOOKING (USES SHARED PRICING & ATOMIC AVAILABILITY ENGINE) -->
+    <div id="cc-booking" class="tab-panel">
+      <div class="card">
+        <div class="card-title">
+          <span>Create Equipment Rental Booking</span>
+          <span class="badge badge-green">Shared Availability &amp; Pricing Engine</span>
+        </div>
+        <p class="field-hint" style="margin:-6px 0 14px;">Bookings created here validate real machine, coupled tractor, and operator availability and appear immediately in Admin Console, Owner Reports, and Customer Bills.</p>
+
+        <form id="cc-booking-form" class="form-grid">
+          <input type="hidden" id="cb-call-id" />
+
+          <div class="form-group">
+            <label for="cb-phone">Contact Number *</label>
+            <div class="flex gap-1">
+              <input id="cb-phone" type="tel" maxlength="10" pattern="[0-9]{10}" required placeholder="10-digit mobile" />
+              <button type="button" id="cb-autofill-btn" class="btn btn-outline btn-sm">Fetch</button>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="cb-name">Farmer Name *</label>
+            <input id="cb-name" type="text" required placeholder="Malayalam, Hindi, or English" />
+          </div>
+
+          <div class="form-group full">
+            <label for="cb-address">Complete Address *</label>
+            <input id="cb-address" type="text" required placeholder="House name, street, landmark" />
+          </div>
+
+          <div class="form-group">
+            <label for="cb-village">Village *</label>
+            <select id="cb-village" class="cc-village-select" required></select>
+          </div>
+
+          <div class="form-group">
+            <label for="cb-district">District *</label>
+            <input id="cb-district" type="text" required placeholder="District" />
+          </div>
+
+          <div class="form-group">
+            <label for="cb-panchayat">Panchayat</label>
+            <input id="cb-panchayat" type="text" placeholder="Panchayat" />
+          </div>
+
+          <div class="form-group">
+            <label for="cb-pin">PIN Code</label>
+            <input id="cb-pin" type="text" maxlength="6" pattern="[0-9]{6}" placeholder="6-digit PIN" />
+          </div>
+
+          <div class="form-group">
+            <label for="cb-service">Equipment / Service *</label>
+            <select id="cb-service" required></select>
+          </div>
+
+          <div class="form-group hidden" id="cb-tool-cat-wrap">
+            <label for="cb-tool-cat">Small Tool Type</label>
+            <select id="cb-tool-cat">
+              <option value="battery_sprayer">Battery Sprayer (₹500 deposit)</option>
+              <option value="water_pump">Water Pump (₹1,000 deposit)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="cb-crop">Crop</label>
+            <select id="cb-crop">
+              <option value="Wheat">Wheat (गेहूं)</option>
+              <option value="Soybean">Soybean (सोयाबीन)</option>
+              <option value="Gram (Chana)">Gram / Chana (चना)</option>
+              <option value="Garlic">Garlic (लहसुन)</option>
+              <option value="Potato">Potato (आलू)</option>
+              <option value="Vegetables">Vegetables (सब्जी)</option>
+              <option value="Other">Other</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="cb-date">Start Date *</label>
+            <input id="cb-date" type="date" required />
+          </div>
+
+          <div class="form-group" id="cb-time-wrap">
+            <label for="cb-time">Start Time *</label>
+            <select id="cb-time">
+              <option value="06:00">06:00 AM</option>
+              <option value="07:00" selected>07:00 AM</option>
+              <option value="08:00">08:00 AM</option>
+              <option value="09:00">09:00 AM</option>
+              <option value="10:00">10:00 AM</option>
+              <option value="11:00">11:00 AM</option>
+              <option value="12:00">12:00 PM</option>
+              <option value="13:00">01:00 PM</option>
+              <option value="14:00">02:00 PM</option>
+              <option value="15:00">03:00 PM</option>
+              <option value="16:00">04:00 PM</option>
+              <option value="17:00">05:00 PM</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="cb-qty" id="cb-qty-label">Quantity *</label>
+            <input id="cb-qty" type="number" min="0.5" step="0.5" value="2" required />
+          </div>
+
+          <div class="form-group">
+            <label for="cb-acres">Field Area (Acres)</label>
+            <input id="cb-acres" type="number" min="0.1" step="0.1" value="2" />
+          </div>
+
+          <div class="form-group">
+            <label for="cb-payment">Payment Method</label>
+            <select id="cb-payment">
+              <option value="COD">COD (Cash after work)</option>
+              <option value="UPI">UPI (Online)</option>
+            </select>
+          </div>
+
+          <div class="form-group full">
+            <label for="cb-notes">Call / Field Notes</label>
+            <textarea id="cb-notes" rows="2" placeholder="Farmer requirements, Malayalam notes, field landmark..."></textarea>
+          </div>
+
+          <div class="form-group full">
+            <div id="cb-availability-box" class="cc-price-box">
+              Click <strong>Check Availability &amp; Price</strong> to verify machine/operator slots and calculate exact charges.
+            </div>
+          </div>
+
+          <div class="form-group full">
+            <div class="flex gap-1" style="flex-wrap:wrap;">
+              <button type="button" id="cb-check-btn" class="btn btn-outline">Check Availability &amp; Price</button>
+              <button type="submit" class="btn btn-primary">Confirm Booking &amp; Prepare Hindi SMS</button>
+              <button type="reset" class="btn btn-ghost">Clear</button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
+
+    <!-- 6. BOOKINGS -->
+    <div id="cc-bookings" class="tab-panel">
+      <div class="card">
+        <div class="filter-bar">
+          <div class="form-group">
+            <label for="cbk-q">Search</label>
+            <input id="cbk-q" type="search" placeholder="Code, farmer, phone, village..." />
+          </div>
+          <div class="form-group">
+            <label for="cbk-source">Source</label>
+            <select id="cbk-source">
+              <option value="all">All Bookings</option>
+              <option value="callcenter">Call Center Only</option>
+              <option value="web">Web / Customer Portal</option>
+            </select>
+          </div>
+        </div>
+        <div id="cc-bookings-wrap" class="table-wrap">
+          <div class="empty-state">Loading bookings...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 7. HINDI SMS CONFIRMATION -->
+    <div id="cc-sms" class="tab-panel">
+      <div class="card mb-2">
+        <div class="card-title">
+          <span>Hindi SMS Confirmation Preview &amp; Send</span>
+          <span id="cc-sms-gateway-badge" class="badge badge-amber">Gateway: Checking...</span>
+        </div>
+        <div class="form-grid" style="margin-bottom:12px;">
+          <div class="form-group">
+            <label for="cs-booking">Select Booking</label>
+            <select id="cs-booking"></select>
+          </div>
+          <div class="form-group">
+            <label for="cs-phone">Recipient Mobile</label>
+            <input id="cs-phone" type="tel" readonly />
+          </div>
+        </div>
+        <div class="form-group" style="margin-bottom:12px;">
+          <label for="cs-message">Message Text (Hindi / Devanagari — editable before sending)</label>
+          <textarea id="cs-message" class="hindi-text" rows="8" placeholder="Select a booking to generate a Hindi confirmation SMS..."></textarea>
+        </div>
+        <div class="flex gap-1" style="flex-wrap:wrap;align-items:center;">
+          <button type="button" id="cs-send-btn" class="btn btn-primary">Approve &amp; Send Hindi SMS</button>
+          <button type="button" id="cs-regen-btn" class="btn btn-outline">Regenerate Hindi Text</button>
+          <span id="cs-feedback" class="field-hint"></span>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="filter-bar">
+          <div class="form-group">
+            <label for="cs-search">Search SMS Log</label>
+            <input id="cs-search" type="search" placeholder="Name, phone, message..." />
+          </div>
+          <div class="form-group">
+            <label for="cs-status">Status</label>
+            <select id="cs-status">
+              <option value="all">All Statuses</option>
+              <option value="delivered">Delivered</option>
+              <option value="sent">Sent</option>
+              <option value="queued">Queued</option>
+              <option value="failed">Failed</option>
+              <option value="not_sent">Not Sent</option>
+            </select>
+          </div>
+        </div>
+        <div id="cc-sms-wrap" class="table-wrap">
+          <div class="empty-state">Loading SMS log...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- RIGHT STICKY PANEL: INCOMING CALLS FIFO QUEUE -->
+  <aside class="cc-side-panel" aria-label="Incoming Calls Queue">
+    <div class="cc-side-header">
+      <div>
+        <h3>Incoming Calls</h3>
+        <span class="cc-side-sub">Arrival order (FIFO queue)</span>
+      </div>
+      <span class="cc-queue-badge" id="cc-side-count">0</span>
+    </div>
+
+    <div class="cc-side-body">
+      <!-- Active Call Card -->
+      <div id="cc-side-active-wrap" class="hidden">
+        <div class="cc-side-label">ACTIVE CALL</div>
+        <div class="cc-active-card">
+          <div class="flex-between" style="gap:6px;">
+            <strong id="cc-side-active-name">Unknown Farmer</strong>
+            <span class="badge badge-green">Connected</span>
+          </div>
+          <div class="cc-side-phone" id="cc-side-active-phone">—</div>
+          <div class="cc-side-timer">Duration: <strong id="cc-side-active-timer">00:00</strong></div>
+          <div class="cc-side-btn-grid">
+            <button type="button" id="cc-side-mute" class="btn btn-outline btn-sm">Mute</button>
+            <button type="button" id="cc-side-end" class="btn btn-danger btn-sm">End Call</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Waiting Queue -->
+      <div>
+        <div class="cc-side-label">
+          <span>WAITING QUEUE</span>
+          <span>First on top</span>
+        </div>
+        <div id="cc-side-waiting" class="cc-side-list">
+          <div class="cc-side-empty">No waiting farmer calls.</div>
+        </div>
+      </div>
+
+      <!-- Recent Missed / Rejected -->
+      <div>
+        <div class="cc-side-label"><span>MISSED / REJECTED</span></div>
+        <div id="cc-side-missed" class="cc-side-list">
+          <div class="cc-side-empty">No missed or rejected calls.</div>
+        </div>
+      </div>
+    </div>
+  </aside>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/callcenter.js') }}"></script>
+{% endblock %}

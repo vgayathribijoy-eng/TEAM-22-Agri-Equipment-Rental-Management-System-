@@ -19,6 +19,8 @@
           <a href="/customer" class="btn btn-white btn-lg">Book &amp; Buy</a>
         {% elif user and user.role == 'admin' %}
           <a href="/admin" class="btn btn-accent btn-lg">Open Admin Console</a>
+        {% elif user and user.role == 'executive' %}
+          <a href="/callcenter" class="btn btn-accent btn-lg">Open Call Center</a>
         {% elif user and user.role == 'owner' %}
           <a href="/owner" class="btn btn-accent btn-lg">Open Owner Dashboard</a>
         {% else %}

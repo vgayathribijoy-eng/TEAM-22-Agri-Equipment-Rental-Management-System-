@@ -52,6 +52,9 @@
               {% if user.role in ('customer', 'worker') %}Book &amp; My Bills{% else %}Customer View{% endif %}
             </a>
           {% endif %}
+          {% if user.role in ('executive', 'admin') %}
+            <a href="/callcenter" class="{% if request.path == '/callcenter' %}active{% endif %}">Call Center</a>
+          {% endif %}
           {% if user.role == 'admin' %}
             <a href="/admin" class="{% if request.path == '/admin' %}active{% endif %}">Admin Console</a>
           {% endif %}

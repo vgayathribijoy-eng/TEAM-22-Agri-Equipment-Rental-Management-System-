@@ -1,0 +1,340 @@
+/* Call Center Module Styles — reuses Dharti Agri Rentals CSS variables & theme tokens */
+
+.cc-shell {
+  max-width: 1520px;
+  margin: 0 auto;
+  padding: 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 330px;
+  gap: 20px;
+  align-items: start;
+}
+
+.cc-main {
+  min-width: 0;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* Active Call Banner */
+.cc-active-banner {
+  background: var(--hero-bg);
+  color: #fff;
+  border: 1px solid var(--green-border);
+  border-radius: var(--radius);
+  padding: 16px 20px;
+  margin-bottom: 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  box-shadow: var(--shadow-lg);
+}
+
+.cc-active-eyebrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #fde68a;
+}
+
+.cc-active-banner h2 {
+  margin: 4px 0 2px;
+  font-size: 1.35rem;
+  color: #fff;
+}
+
+.cc-active-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+  color: #dcebe2;
+}
+
+/* Sticky Right Incoming Calls Queue Panel */
+.cc-side-panel {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--shadow);
+  position: sticky;
+  top: 74px;
+  max-height: calc(100vh - 96px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.cc-side-header {
+  background: var(--navbar-bg);
+  color: #fff;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--navbar-border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.cc-side-header h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: #fff;
+}
+
+.cc-side-sub {
+  font-size: 0.75rem;
+  color: #cbe0d3;
+}
+
+.cc-queue-badge {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: var(--accent-btn);
+  color: #fff;
+  font-size: 0.82rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cc-side-body {
+  padding: 14px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.cc-side-label {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.7rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.cc-side-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cc-side-empty {
+  background: var(--surface-muted);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* Active Call Side Card */
+.cc-active-card {
+  background: var(--green-soft);
+  border: 1.5px solid var(--green-border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cc-active-card strong {
+  color: var(--green-text);
+  font-size: 0.94rem;
+}
+
+.cc-side-phone {
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cc-side-timer {
+  font-size: 0.78rem;
+  color: var(--green-text);
+}
+
+.cc-side-btn-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* Waiting Call Queue Card */
+.cc-queue-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 12px;
+}
+
+.cc-queue-card {
+  background: var(--accent-soft);
+  border: 1px solid var(--warning-border);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cc-queue-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+
+.cc-order-pill {
+  background: var(--accent-btn);
+  color: #fff;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 800;
+}
+
+.cc-caller-name {
+  font-weight: 700;
+  font-size: 0.95rem;
+  color: var(--text);
+}
+
+.cc-caller-phone {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--primary);
+}
+
+.cc-queue-meta {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
+.cc-wait-time {
+  font-weight: 700;
+  color: var(--accent-text);
+}
+
+/* Missed / Rejected Compact Card */
+.cc-missed-card {
+  background: var(--red-soft);
+  border: 1px solid var(--red-border);
+  border-radius: var(--radius-sm);
+  padding: 9px 10px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.cc-missed-card strong {
+  display: block;
+  color: var(--red-text);
+  font-size: 0.84rem;
+}
+
+/* Overview Activity List */
+.cc-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.cc-list-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.87rem;
+}
+
+.cc-list-row:last-child {
+  border-bottom: none;
+}
+
+/* Price & Availability Box */
+.cc-price-box {
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+  font-size: 0.9rem;
+  color: var(--text);
+}
+
+.cc-price-box.ok {
+  background: var(--green-soft);
+  border-color: var(--green-border);
+  color: var(--green-text);
+}
+
+.cc-price-box.err {
+  background: var(--red-soft);
+  border-color: var(--red-border);
+  color: var(--red-text);
+}
+
+.cc-price-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.cc-price-grid strong {
+  display: block;
+  font-size: 1.05rem;
+}
+
+.cc-sms-cell {
+  max-width: 260px;
+  white-space: pre-line;
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.cc-farmer-profile {
+  background: var(--primary-soft);
+  border: 1px solid var(--info-border);
+  border-radius: var(--radius-sm);
+  padding: 14px;
+  margin-bottom: 14px;
+}
+
+.cc-farmer-profile h3 {
+  margin: 0 0 6px;
+  color: var(--primary);
+}
+
+/* Responsive */
+@media (max-width: 1120px) {
+  .cc-shell {
+    grid-template-columns: 1fr;
+  }
+
+  .cc-side-panel {
+    position: static;
+    max-height: none;
+  }
+}

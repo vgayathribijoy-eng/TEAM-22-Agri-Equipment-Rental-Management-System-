@@ -1,55 +1,80 @@
-# Dharti Agri Rentals — Farm Machinery Rental Management System
+# Dharti Agri Rentals — Unified Farm Machinery & Call Center Platform
 
-A full-stack web application built for **Dharti Agri Rentals** (Indore, MP), serving ~1,200 small farmers across **40 villages** growing **Soybean (Kharif/Monsoon)** and **Wheat (Rabi/Winter)**.
+A single, full-stack Flask web application for **Dharti Agri Rentals** (Indore, MP), combining the main agricultural equipment rental platform with an integrated **Call Center Console** sharing ONE backend, ONE authentication system, and ONE SQLite database.
 
 ## Stack
-- **Frontend:** HTML5, CSS3, Vanilla JavaScript (zero external CDN or JS framework dependencies)
-- **Backend:** Python Flask (`3.x`)
-- **Database:** SQLite (relational schema with foreign keys, indexes, WAL mode, and atomic `BEGIN IMMEDIATE` booking transactions)
+- **Frontend:** HTML5, CSS3 (matching Light & Dark themes + EN/हिंदी language toggle), Vanilla JavaScript
+- **Backend:** Python Flask (`3.x`) with session-based Role-Based Access Control (RBAC)
+- **Database:** SQLite (`instance/dharti_agri.db`) with foreign keys, WAL mode, safe idempotent migrations, and atomic `BEGIN IMMEDIATE` booking transactions
+- **Telephony & SMS:** Twilio Voice WebRTC browser calling + signed webhooks, Fast2SMS (India DLT-ready) or Twilio SMS, Malayalam → Hindi Devanagari conversion
 
-## Fleet & Services
-| Service | Rate | Includes |
-| --- | --- | --- |
-| **Tractor + Rotavator** (`8` tractors) | ₹1,000 / hour | Tractor, rotavator, operator & diesel |
-| **Seed Drill** (`5` seed drills) | ₹900 / acre | Straight-row sowing, pulled by our tractor + operator |
-| **Combine Harvester** (`2` combines) | ₹2,000 / acre | Cuts, threshes & cleans crop in one pass + operator |
-| **Small Tools** (`8` battery sprayers, `4` water pumps) | ₹300 / day | Take-home against refundable deposit (₹500 sprayer / ₹1,000 pump) |
-| **Straw Reaper** (`2` straw reapers) | ₹700 / acre | Pulled by our tractor + operator |
+## Project Structure (`dharti-agri-rentals/`)
+```text
+dharti-agri-rentals/
+├── app.py                  # Unified Flask server, RBAC, all APIs & signed Twilio webhooks
+├── database.py             # Shared SQLite schema + safe non-destructive migrations
+├── booking_engine.py       # Atomic availability & pricing engine (shared by web & call center)
+├── seed_data.py            # Idempotent sample data + default Executive account
+├── sms_service.py          # Hindi SMS builder, Malayalam->Hindi converter & gateway dispatcher
+├── telephony_service.py    # Twilio Voice AccessToken, TwiML, hangup & HMAC signature check
+├── requirements.txt        # flask, werkzeug, python-dotenv, twilio
+├── .env.example            # Template for secrets (copy to .env — never commit .env!)
+├── instance/
+│   └── dharti_agri.db      # Single shared database (auto-migrated safely)
+├── templates/
+│   ├── base.html           # Shared navbar (includes Call Center for Executive/Admin)
+│   ├── index.html          # Main landing page
+│   ├── login.html          # Shared login (Customer, Executive, Admin, Owner)
+│   ├── availability.html   # Live schedule board
+│   ├── customer.html       # Farmer booking & bills portal
+│   ├── admin.html          # Admin management console
+│   ├── owner.html          # Owner analytics & dues dashboard
+│   ├── bill.html           # Printable consolidated farmer bill
+│   └── callcenter.html     # Integrated Call Center Console (matching GUI + FIFO queue panel)
+└── static/
+    ├── css/
+    │   ├── styles.css      # Shared design system (light & dark variables)
+    │   └── callcenter.css  # Call Center layout & sticky FIFO call queue styles
+    └── js/
+        ├── api.js, i18n.js, availability.js, customer.js, admin.js, owner.js
+        └── callcenter.js   # Call Center real-time queue, lookup, booking & Hindi SMS UI
+```
 
-All **10 operators** are scheduled alongside machines. For every booking requiring an operator (and a coupled tractor for Seed Drill / Straw Reaper), the booking engine validates availability atomically so no machine, tractor, or operator can ever be double-booked.
+## Login Credentials
+| Role | Phone / Username | Password | Landing Page |
+| --- | --- | --- | --- |
+| **Admin** (Full access + Call Center) | `admin` (or `9826000001`) | `admin123` | `/admin` |
+| **Owner** (Business reports & dues) | `owner` (or `9826000002`) | `owner123` | `/owner` |
+| **Executive** (Call Center Console) | `executive` (or `9826000003`) | `exec123` | `/callcenter` |
+| **Customer** (Sample farmer — Ramesh Patel) | `9826111001` | `farmer123` | `/customer` |
 
-## Sample Login Credentials
-| Role | Phone / Username | Password |
-| --- | --- | --- |
-| **Admin** (Full access) | `admin` (or `9826000001`) | `admin123` |
-| **Owner** (Business reports & dues) | `owner` (or `9826000002`) | `owner123` |
-| **Customer** (Sample farmer — Ramesh Patel) | `9826111001` | `farmer123` |
-
-New farmers can create an account directly from `/login#signup` using their 10-digit mobile number, village (from 40 Indore villages), and password.
-
-## Run Locally
-```bash
-cd dharti-agri-rentals
-python3 -m venv .venv
-source .venv/bin/activate
+## Run Locally (Single Server)
+```powershell
+cd "d:\PROJECTS\DhartiFlow\dharti-agri-rentals"
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
+Copy-Item .env.example .env   # optional: add Twilio / Fast2SMS keys
 python app.py
 ```
-Then open `http://127.0.0.1:5050`.
+Then open **`http://127.0.0.1:5001`**.
 
-The SQLite database is automatically created and seeded at `instance/dharti_agri.db` on first startup.
+## Integrated Modules
+- **Home (`/`) & Login (`/login`)** — Shared login, signup, EN/हिंदी toggle, Light/Dark theme.
+- **Live Schedule (`/availability`)** — Real-time machine, coupled tractor, and operator availability.
+- **Customer Portal (`/customer`) & Printable Bill (`/bill/<id>`)** — Self-service booking, UPI/COD, Hindi SMS inbox.
+- **Admin Console (`/admin`)** — Full management of bookings (including Call Center bookings), fleet, 10 operators, expenses, farmers & dues, 40 villages, and SMS log.
+- **Owner Dashboard (`/owner`)** — Income, running cost, profit, utilization, and village dues analytics.
+- **Call Center (`/callcenter`)** — Available to **Executive** and **Admin**:
+  - Sticky right-side **Incoming Calls FIFO Queue** (`1st`, `2nd`, `3rd`, Accept, Reject, Active Call Card with Mute & End Call, Callback button for missed/rejected calls).
+  - Real Twilio Voice WebRTC calling when configured (plus clearly-tagged `DEMO` call button for testing without credentials).
+  - Shared **Farmer Lookup & Registration** directly into the `users` table.
+  - **Equipment Booking** reusing the exact `booking_engine.py` availability & pricing logic, saving directly to `bookings` (`source='callcenter'`).
+  - **Malayalam → Hindi SMS Confirmation** preview, edit, approve & send into the shared `sms_messages` table with honest status reporting (`not_sent` when no gateway credentials are configured).
+  - Searchable **Call History** linked to farmers and bookings.
 
-## Automatic Simple Hindi SMS Notifications
-Every confirmed booking automatically triggers a simple Hindi confirmation SMS (plus payment receipts and payment reminders).
-
-- **Default (Demo / Simulator mode):** Outgoing Hindi messages are stored in the `sms_messages` SQL table with status `sent` and displayed immediately in the booking confirmation popup, the Customer Hindi SMS Inbox, and the Admin Hindi SMS Log.
-- **Live Carrier SMS (Optional):** Set environment variables from `.env.example` to dispatch real SMS to farmers' phones with zero code changes:
-  - **Fast2SMS (India):** `FAST2SMS_API_KEY`
-  - **Twilio:** `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`
-
-## Key Features
-- **Public Live Availability Board (`/availability`):** Day timeline grid showing every machine's booked/free hours and how many of the 10 operators are free each hour (without leaking private phone numbers).
-- **Customer Portal (`/customer`):** Full booking form (name, phone, village, crop, acres, machine, time slot, notes), live availability check & bill estimate, **UPI** (with QR & reference) and **COD** payment methods, automatic Hindi SMS preview, consolidated farmer bill, and payment reminder banner until balance is zero.
-- **Printable Consolidated Bill (`/bill/<customer_id>`):** One clear bill per farmer listing every job, crop, acres, hours, days, rate, deposit, paid amount, due balance, payment history, and active Hindi reminder.
-- **Admin Console (`/admin`):** Full management of bookings (status, operator reassignment, actual qty updates), fleet & tools, all 10 operators & schedules, running costs per machine (diesel, repairs, wages, oil/filter), farmers & one-click Hindi payment reminders (individual or bulk), 40 villages directory, and Hindi SMS log.
-- **Owner Dashboard (`/owner`):** Today / This Week / This Season business view with income & running cost per machine, pure-SVG charts, utilization %, money owed by village, WhatsApp-ready English & Hindi summary sharing, CSV export, and print/PDF support.
+## Enabling Real Twilio Calls & Live Hindi SMS
+1. Copy `.env.example` to `.env` inside `dharti-agri-rentals/` and never commit `.env`.
+2. **Twilio Voice:** Set `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_PHONE_NUMBER`, `TWILIO_API_KEY`, `TWILIO_API_SECRET`, `TWILIO_TWIML_APP_SID`, and `PUBLIC_BASE_URL` (HTTPS ngrok URL for local testing).
+3. Configure your Twilio phone number's **Voice → A call comes in** webhook to `POST <PUBLIC_BASE_URL>/webhooks/twilio/voice`.
+4. **Live Hindi SMS:** Set either `FAST2SMS_API_KEY` (+ optional `FAST2SMS_SENDER_ID`, `FAST2SMS_DLT_TEMPLATE_ID` for India DLT compliance) or Twilio SMS variables.
