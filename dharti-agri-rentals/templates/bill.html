@@ -1,0 +1,111 @@
+{% extends "base.html" %}
+{% block title %}Farmer Bill — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container-narrow">
+  <div class="flex-between mb-2 no-print">
+    <a href="javascript:history.back()" class="btn btn-outline btn-sm">&larr; Back</a>
+    <button type="button" class="btn btn-primary btn-sm" onclick="window.print()">Print / Save PDF Bill</button>
+  </div>
+
+  <div class="bill-sheet" id="bill-sheet">
+    <div class="empty-state">Loading consolidated farmer bill...</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const CUSTOMER_ID = {{ customer_id }};
+  (async function loadBill() {
+    const el = document.getElementById("bill-sheet");
+    try {
+      const b = await Dharti.api(`/api/bills/${CUSTOMER_ID}`);
+      const s = b.summary;
+      el.innerHTML = `
+        <div class="bill-header">
+          <div>
+            <h1 style="margin:0;color:var(--primary);font-size:1.55rem;">Dharti Agri Rentals</h1>
+            <div class="hindi-text" style="color:var(--accent-hover);font-weight:600;">धरती एग्री रेंटल्स — इंदौर</div>
+            <div class="muted" style="font-size:0.86rem;">Consolidated Farmer Statement • Generated: ${Dharti.esc(b.generated_at)}</div>
+          </div>
+          <div class="text-right">
+            <div style="font-size:0.8rem;text-transform:uppercase;color:var(--text-muted);font-weight:700;">Billed To</div>
+            <div style="font-size:1.15rem;font-weight:800;">${Dharti.esc(b.customer.name)}</div>
+            <div>Phone: ${Dharti.esc(b.customer.phone)}</div>
+            <div>Village: ${Dharti.esc(b.customer.village_name || "—")} (${Dharti.esc(b.customer.tehsil || "Indore")})</div>
+          </div>
+        </div>
+
+        ${b.reminder && b.reminder.active ? `
+          <div class="alert alert-warning">
+            <strong>Payment Reminder (बकाया सूचना):</strong> ${Dharti.inr(b.reminder.due_amount)} due across ${b.reminder.unpaid_count} job(s).
+            <div class="hindi-text" style="font-size:0.85rem;margin-top:4px;">${Dharti.esc(b.reminder.message_hi)}</div>
+          </div>
+        ` : `<div class="alert alert-success"><strong>All Clear!</strong> No pending balance on this account.</div>`}
+
+        <div class="table-wrap">
+          <table>
+            <thead><tr>
+              <th>Job #</th><th>Date</th><th>Machine &amp; Operator</th><th>Crop</th>
+              <th class="num">Acres</th><th class="num">Hours</th><th class="num">Days</th>
+              <th class="num">Rate</th><th class="num">Deposit</th><th class="num">Total</th>
+              <th class="num">Paid</th><th class="num">Due</th><th>Mode</th>
+            </tr></thead>
+            <tbody>
+              ${b.items.map((it) => `<tr>
+                <td><strong>${Dharti.esc(it.booking_code)}</strong></td>
+                <td>${Dharti.fmtDate(it.booking_date)}</td>
+                <td>${Dharti.esc(it.service_name_en)} (${Dharti.esc(it.unit_code)})${it.operator_name ? `<br><span class="field-hint">Op: ${Dharti.esc(it.operator_name)}</span>` : ""}</td>
+                <td>${Dharti.esc(it.crop)}</td>
+                <td class="num">${it.acres_logged || "—"}</td>
+                <td class="num">${it.hours_logged || "—"}</td>
+                <td class="num">${it.days_logged || "—"}</td>
+                <td class="num">${Dharti.inr(it.rate)}/${it.billing_unit}</td>
+                <td class="num">${it.deposit_amount > 0 ? Dharti.inr(it.deposit_amount) : "—"}</td>
+                <td class="num"><strong>${Dharti.inr(it.total_amount)}</strong></td>
+                <td class="num">${Dharti.inr(it.paid_amount)}</td>
+                <td class="num" style="color:${it.due_amount > 0 ? "var(--red)" : "var(--green)"};font-weight:700;">${Dharti.inr(it.due_amount)}</td>
+                <td>${it.payment_method}<br>${Dharti.statusBadge(it.payment_status)}</td>
+              </tr>`).join("") || `<tr><td colspan="13" class="empty-state">No jobs billed yet.</td></tr>`}
+            </tbody>
+          </table>
+        </div>
+
+        <div class="grid-2 mt-2" style="align-items:start;">
+          <div>
+            ${s.balance_due > 0 ? `
+              <div class="upi-box">
+                <div>${Dharti.renderUpiQrSvg(b.upi_id, s.balance_due)}</div>
+                <div>
+                  <strong>Pay Balance via UPI or Cash</strong>
+                  <div style="font-size:0.86rem;">UPI ID: <code>${Dharti.esc(b.upi_id)}</code></div>
+                  <div style="font-size:0.82rem;" class="muted">Small tool deposits are refunded when tools are returned in good condition.</div>
+                </div>
+              </div>
+            ` : ""}
+            ${b.payments.length ? `
+              <h3 style="font-size:0.92rem;margin:14px 0 6px;color:var(--primary);">Payment History</h3>
+              <div style="font-size:0.82rem;">
+                ${b.payments.map((p) => `<div class="flex-between" style="padding:4px 0;border-bottom:1px solid var(--border);">
+                  <span>${Dharti.esc(p.created_at.split(" ")[0])} • ${Dharti.esc(p.booking_code)} (${p.method})</span>
+                  <strong>${Dharti.inr(p.amount)}</strong>
+                </div>`).join("")}
+              </div>
+            ` : ""}
+          </div>
+          <div class="bill-totals">
+            <div>Total Jobs: <strong>${s.job_count}</strong> (${s.total_acres} acres • ${s.total_hours} hrs • ${s.total_days} days)</div>
+            <div>Refundable Deposits Included: <strong>${Dharti.inr(s.total_deposit)}</strong></div>
+            <div>Total Billed: <strong>${Dharti.inr(s.total_billed)}</strong></div>
+            <div>Total Paid: <strong style="color:var(--green);">${Dharti.inr(s.total_paid)}</strong></div>
+            <div class="grand">Balance Due: <span style="color:${s.balance_due > 0 ? "var(--red)" : "var(--green)"};">${Dharti.inr(s.balance_due)}</span></div>
+          </div>
+        </div>
+      `;
+    } catch (err) {
+      el.innerHTML = `<div class="alert alert-error">${Dharti.esc(err.message)}</div>`;
+    }
+  })();
+</script>
+{% endblock %}

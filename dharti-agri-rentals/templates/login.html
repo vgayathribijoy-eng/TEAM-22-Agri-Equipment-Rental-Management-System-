@@ -1,0 +1,166 @@
+{% extends "base.html" %}
+{% block title %}Login / Farmer Sign Up — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container-narrow" style="max-width:620px;padding-top:34px;">
+  <div class="card">
+    <div class="text-center mb-2">
+      <h1 style="margin:0;color:var(--primary);font-size:1.55rem;">Dharti Agri Rentals</h1>
+      <p class="muted" style="margin:4px 0 0;">Log in as Customer, Admin, or Owner — or register with your phone number.</p>
+    </div>
+
+    <div class="tabs" style="justify-content:center;">
+      <button type="button" class="tab-btn active" data-tab="login-tab">Login</button>
+      <button type="button" class="tab-btn" data-tab="signup-tab">Create Farmer Account</button>
+    </div>
+
+    <div id="auth-alert" class="alert alert-error" style="display:none;"></div>
+
+    <!-- LOGIN PANEL -->
+    <div id="login-tab" class="tab-panel active">
+      <form id="login-form" class="form-grid" style="grid-template-columns:1fr;">
+        <div class="form-group">
+          <label for="login-identifier">Phone Number or Username</label>
+          <input id="login-identifier" type="text" required placeholder="e.g. 9826111001, admin, or owner" autocomplete="username" />
+        </div>
+        <div class="form-group">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" required placeholder="Enter password" autocomplete="current-password" />
+        </div>
+        <button type="submit" class="btn btn-primary btn-lg mt-1" id="login-submit">Login</button>
+      </form>
+
+      <div class="mt-3">
+        <div class="field-hint" style="font-weight:600;margin-bottom:6px;">Sample Login IDs (click to fill):</div>
+        <div class="demo-creds">
+          <div class="demo-cred-card" onclick="fillLogin('9826111001','farmer123')">
+            <strong>Customer (Farmer)</strong>
+            Phone: <code>9826111001</code><br />Pass: <code>farmer123</code>
+          </div>
+          <div class="demo-cred-card" onclick="fillLogin('admin','admin123')">
+            <strong>Admin (Full Access)</strong>
+            User: <code>admin</code><br />Pass: <code>admin123</code>
+          </div>
+          <div class="demo-cred-card" onclick="fillLogin('owner','owner123')">
+            <strong>Owner (Reports)</strong>
+            User: <code>owner</code><br />Pass: <code>owner123</code>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- SIGNUP PANEL -->
+    <div id="signup-tab" class="tab-panel">
+      <form id="signup-form" class="form-grid">
+        <div class="form-group full">
+          <label for="signup-name">Full Name (किसान का नाम)</label>
+          <input id="signup-name" type="text" required placeholder="e.g. Ramesh Patel" />
+        </div>
+        <div class="form-group">
+          <label for="signup-phone">Mobile Number (10 digits)</label>
+          <input id="signup-phone" type="tel" required placeholder="e.g. 9826543210" maxlength="13" />
+        </div>
+        <div class="form-group">
+          <label for="signup-village">Village (गाँव)</label>
+          <select id="signup-village" required>
+            <option value="">Select village...</option>
+          </select>
+        </div>
+        <div class="form-group full">
+          <label for="signup-password">Create Password</label>
+          <input id="signup-password" type="password" required minlength="4" placeholder="At least 4 characters" />
+          <span class="field-hint">Use your phone number and this password to log in anytime.</span>
+        </div>
+        <div class="form-group full">
+          <button type="submit" class="btn btn-accent btn-lg" id="signup-submit">Create Farmer Account</button>
+        </div>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  Dharti.initTabs();
+
+  function showAuthError(msg) {
+    const el = document.getElementById("auth-alert");
+    el.textContent = msg;
+    el.style.display = "block";
+  }
+
+  function clearAuthError() {
+    document.getElementById("auth-alert").style.display = "none";
+  }
+
+  function fillLogin(id, pass) {
+    document.getElementById("login-identifier").value = id;
+    document.getElementById("login-password").value = pass;
+    clearAuthError();
+  }
+
+  if (window.location.hash === "#signup") {
+    document.querySelector('[data-tab="signup-tab"]').click();
+  }
+
+  (async function loadVillages() {
+    try {
+      const meta = await Dharti.api("/api/meta");
+      const sel = document.getElementById("signup-village");
+      meta.villages.forEach((v) => {
+        const opt = document.createElement("option");
+        opt.value = v.id;
+        opt.textContent = `${v.name} (${v.tehsil})`;
+        sel.appendChild(opt);
+      });
+    } catch (e) {
+      Dharti.toast("Could not load village list", "error");
+    }
+  })();
+
+  document.getElementById("login-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearAuthError();
+    const btn = document.getElementById("login-submit");
+    btn.disabled = true;
+    try {
+      const res = await Dharti.api("/api/auth/login", {
+        method: "POST",
+        body: {
+          identifier: document.getElementById("login-identifier").value.trim(),
+          password: document.getElementById("login-password").value,
+        },
+      });
+      window.location.href = res.redirect || "/";
+    } catch (err) {
+      showAuthError(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById("signup-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearAuthError();
+    const btn = document.getElementById("signup-submit");
+    btn.disabled = true;
+    try {
+      const res = await Dharti.api("/api/auth/register", {
+        method: "POST",
+        body: {
+          name: document.getElementById("signup-name").value.trim(),
+          phone: document.getElementById("signup-phone").value.trim(),
+          village_id: document.getElementById("signup-village").value,
+          password: document.getElementById("signup-password").value,
+        },
+      });
+      window.location.href = res.redirect || "/customer";
+    } catch (err) {
+      showAuthError(err.message);
+    } finally {
+      btn.disabled = false;
+    }
+  });
+</script>
+{% endblock %}

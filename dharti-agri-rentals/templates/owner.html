@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Owner Dashboard — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1>Owner Business Dashboard</h1>
+      <p id="owner-period-label">Income, running cost per machine, utilization, and money owed by village.</p>
+    </div>
+    <div class="flex gap-2 no-print" style="flex-wrap:wrap;align-items:center;">
+      <div class="segmented" id="period-toggle">
+        <button type="button" data-period="today">Today</button>
+        <button type="button" data-period="week">This Week</button>
+        <button type="button" data-period="season" class="active">This Season</button>
+      </div>
+      <select id="season-filter" style="width:auto;">
+        <option value="all">All Crops/Seasons</option>
+        <option value="Rabi (Wheat)">Rabi (Wheat)</option>
+        <option value="Kharif (Soybean)">Kharif (Soybean)</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Executive KPIs -->
+  <div class="kpi-grid" id="owner-kpis">
+    <div class="kpi-card green"><div class="kpi-label">Rental Income</div><div class="kpi-value" id="ok-income">—</div><div class="kpi-sub" id="ok-jobs">—</div></div>
+    <div class="kpi-card accent"><div class="kpi-label">Running Cost</div><div class="kpi-value" id="ok-cost">—</div><div class="kpi-sub">Diesel, repairs, wages, oil</div></div>
+    <div class="kpi-card"><div class="kpi-label">Net Profit</div><div class="kpi-value" id="ok-profit">—</div><div class="kpi-sub" id="ok-collected">—</div></div>
+    <div class="kpi-card"><div class="kpi-label">Fleet Busy (Avg)</div><div class="kpi-value" id="ok-util">—</div><div class="kpi-sub" id="ok-hours">—</div></div>
+    <div class="kpi-card red"><div class="kpi-label">Money Owed (All Villages)</div><div class="kpi-value" id="ok-owed">—</div><div class="kpi-sub" id="ok-villages-count">—</div></div>
+  </div>
+
+  <!-- Visual Charts Row -->
+  <div class="grid-2 mb-2">
+    <div class="card">
+      <h2 class="card-title">Income vs Running Cost by Category</h2>
+      <div id="chart-category"></div>
+    </div>
+    <div class="card">
+      <h2 class="card-title">Money Owed by Village (Top Villages)</h2>
+      <div id="chart-villages"></div>
+    </div>
+  </div>
+
+  <!-- Per-Machine Profitability & Utilization Table -->
+  <div class="card mb-2">
+    <div class="flex-between mb-2">
+      <h2 class="card-title" style="margin:0;">Income, Running Cost &amp; How Busy Each Machine Is</h2>
+      <select id="machine-cat-filter" class="no-print" style="width:auto;">
+        <option value="">All Categories</option>
+        <option value="tractor">Tractors (8)</option>
+        <option value="seed_drill">Seed Drills (5)</option>
+        <option value="combine_harvester">Combine Harvesters (2)</option>
+        <option value="straw_reaper">Straw Reapers (2)</option>
+        <option value="battery_sprayer">Battery Sprayers</option>
+        <option value="water_pump">Water Pumps</option>
+      </select>
+    </div>
+    <div id="owner-machines-wrap" class="table-wrap"><div class="empty-state">Loading machine analytics...</div></div>
+  </div>
+
+  <!-- Money Owed by Village Table + Share Box -->
+  <div class="grid-2" style="grid-template-columns:1.25fr 0.85fr;align-items:start;">
+    <div class="card">
+      <div class="card-title">
+        <span>Money Owed by Village</span>
+        <span class="badge badge-red" id="total-owed-badge">₹0</span>
+      </div>
+      <div id="owner-villages-wrap" class="table-wrap"><div class="empty-state">Loading village dues...</div></div>
+    </div>
+
+    <div class="card no-print">
+      <h2 class="card-title">Share These Numbers</h2>
+      <div class="segmented mb-2" id="share-lang-toggle">
+        <button type="button" data-lang="en" class="active">English</button>
+        <button type="button" data-lang="hi">हिंदी (Hindi)</button>
+      </div>
+      <textarea id="share-preview" rows="9" readonly style="font-size:0.86rem;background:var(--bg);"></textarea>
+      <div class="flex gap-1 mt-2" style="flex-wrap:wrap;">
+        <button type="button" class="btn btn-primary btn-sm" id="btn-copy-share">Copy Summary</button>
+        <a id="btn-whatsapp-share" href="#" target="_blank" class="btn btn-whatsapp btn-sm">Share on WhatsApp</a>
+        <a id="btn-export-csv" href="/api/owner/export.csv?period=season" class="btn btn-outline btn-sm">Download CSV</a>
+        <button type="button" class="btn btn-outline btn-sm" onclick="window.print()">Print / Save PDF</button>
+      </div>
+      <div class="mt-3">
+        <h3 style="margin:0 0 8px;font-size:0.92rem;color:var(--primary);">Running Cost Breakdown</h3>
+        <div id="expense-breakdown-wrap" style="font-size:0.85rem;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/owner.js') }}"></script>
+{% endblock %}

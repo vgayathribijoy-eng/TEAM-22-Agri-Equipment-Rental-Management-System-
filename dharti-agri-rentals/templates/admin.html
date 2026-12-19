@@ -1,0 +1,289 @@
+{% extends "base.html" %}
+{% block title %}Admin Console — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1>Admin Console</h1>
+      <p>Full access to bookings, machines, 10 operators, running costs, farmer bills, reminders &amp; Hindi SMS log.</p>
+    </div>
+    <div class="flex gap-1">
+      <a href="/customer" class="btn btn-outline btn-sm">+ New Booking</a>
+      <a href="/owner" class="btn btn-primary btn-sm">Owner Reports</a>
+    </div>
+  </div>
+
+  <div class="kpi-grid" id="admin-kpis">
+    <div class="kpi-card"><div class="kpi-label">Bookings Today</div><div class="kpi-value" id="ak-today">—</div><div class="kpi-sub">Active slots today</div></div>
+    <div class="kpi-card accent"><div class="kpi-label">Fleet Units</div><div class="kpi-value" id="ak-fleet">—</div><div class="kpi-sub">Tractors, drills, combines, tools</div></div>
+    <div class="kpi-card"><div class="kpi-label">Operators Active</div><div class="kpi-value" id="ak-ops">—</div><div class="kpi-sub">Checked at every booking</div></div>
+    <div class="kpi-card red"><div class="kpi-label">Pending Dues</div><div class="kpi-value" id="ak-dues">—</div><div class="kpi-sub">Across all farmers</div></div>
+    <div class="kpi-card green"><div class="kpi-label">Hindi SMS Sent</div><div class="kpi-value" id="ak-sms">—</div><div class="kpi-sub" id="ak-sms-gw">Auto-dispatch active</div></div>
+  </div>
+
+  <div class="tabs">
+    <button type="button" class="tab-btn active" data-tab="adm-bookings">Bookings</button>
+    <button type="button" class="tab-btn" data-tab="adm-fleet">Fleet &amp; Tools</button>
+    <button type="button" class="tab-btn" data-tab="adm-operators">Operators (10)</button>
+    <button type="button" class="tab-btn" data-tab="adm-expenses">Running Costs</button>
+    <button type="button" class="tab-btn" data-tab="adm-farmers">Farmers &amp; Dues</button>
+    <button type="button" class="tab-btn" data-tab="adm-villages">40 Villages</button>
+    <button type="button" class="tab-btn" data-tab="adm-sms">Hindi SMS Log</button>
+  </div>
+
+  <!-- BOOKINGS -->
+  <div id="adm-bookings" class="tab-panel active">
+    <div class="card">
+      <div class="filter-bar">
+        <div class="form-group">
+          <label for="f-q">Search</label>
+          <input id="f-q" type="text" placeholder="Code, farmer, phone, village..." />
+        </div>
+        <div class="form-group">
+          <label for="f-date">Date</label>
+          <input id="f-date" type="date" />
+        </div>
+        <div class="form-group">
+          <label for="f-status">Status</label>
+          <select id="f-status">
+            <option value="">All Statuses</option>
+            <option value="confirmed">Confirmed</option>
+            <option value="in_progress">In Progress</option>
+            <option value="completed">Completed</option>
+            <option value="cancelled">Cancelled</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label for="f-pay">Payment</label>
+          <select id="f-pay">
+            <option value="">All</option>
+            <option value="unpaid">Unpaid</option>
+            <option value="partial">Partial</option>
+            <option value="paid">Paid</option>
+          </select>
+        </div>
+        <div class="flex gap-1">
+          <button type="button" class="btn btn-primary btn-sm" id="btn-filter-bookings">Filter</button>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-reset-bookings">Reset</button>
+        </div>
+      </div>
+      <div id="adm-bookings-wrap" class="table-wrap"><div class="empty-state">Loading bookings...</div></div>
+    </div>
+  </div>
+
+  <!-- FLEET -->
+  <div id="adm-fleet" class="tab-panel">
+    <div class="card">
+      <div class="card-title">
+        <span>Machinery &amp; Small Tools Inventory</span>
+        <button type="button" class="btn btn-primary btn-sm" onclick="Dharti.openModal('add-machine-modal')">+ Add Machine / Tool</button>
+      </div>
+      <div id="adm-fleet-wrap" class="table-wrap"><div class="empty-state">Loading fleet...</div></div>
+    </div>
+  </div>
+
+  <!-- OPERATORS -->
+  <div id="adm-operators" class="tab-panel">
+    <div class="card">
+      <div class="flex-between mb-2">
+        <h2 class="card-title" style="margin:0;">10 Operators &amp; Daily Schedule</h2>
+        <div class="flex gap-1" style="align-items:center;">
+          <label for="op-date" style="margin:0;">Schedule Date:</label>
+          <input type="date" id="op-date" style="width:auto;" />
+        </div>
+      </div>
+      <div id="adm-ops-wrap" class="table-wrap"><div class="empty-state">Loading operators...</div></div>
+    </div>
+  </div>
+
+  <!-- EXPENSES -->
+  <div id="adm-expenses" class="tab-panel">
+    <div class="grid-2" style="grid-template-columns:0.8fr 1.2fr;align-items:start;">
+      <div class="card">
+        <h2 class="card-title">Record Running Cost</h2>
+        <form id="expense-form" class="form-grid" style="grid-template-columns:1fr;">
+          <div class="form-group">
+            <label for="e-machine">Machine</label>
+            <select id="e-machine" required></select>
+          </div>
+          <div class="form-group">
+            <label for="e-date">Date</label>
+            <input type="date" id="e-date" required />
+          </div>
+          <div class="form-group">
+            <label for="e-cat">Expense Category</label>
+            <select id="e-cat" required>
+              <option value="diesel">Diesel / Fuel</option>
+              <option value="operator_wage">Operator Wage</option>
+              <option value="repair">Repair / Spare Parts</option>
+              <option value="maintenance">Maintenance / Service</option>
+              <option value="oil_filter">Oil &amp; Filter</option>
+              <option value="transport">Transport</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="e-amount">Amount (₹)</label>
+            <input type="number" id="e-amount" min="1" step="1" required placeholder="e.g. 1200" />
+          </div>
+          <div class="form-group">
+            <label for="e-desc">Description</label>
+            <input id="e-desc" type="text" placeholder="e.g. 13L diesel refill" />
+          </div>
+          <button type="submit" class="btn btn-primary">Add Running Cost</button>
+        </form>
+      </div>
+      <div class="card">
+        <h2 class="card-title">Recent Running Costs</h2>
+        <div id="adm-expenses-wrap" class="table-wrap"><div class="empty-state">Loading expenses...</div></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- FARMERS & DUES -->
+  <div id="adm-farmers" class="tab-panel">
+    <div class="card">
+      <div class="card-title">
+        <span>Farmers Directory &amp; Payment Reminders</span>
+        <button type="button" class="btn btn-accent btn-sm" id="btn-remind-all">Send Hindi Reminder to All Unpaid</button>
+      </div>
+      <div id="adm-farmers-wrap" class="table-wrap"><div class="empty-state">Loading farmers...</div></div>
+    </div>
+  </div>
+
+  <!-- VILLAGES -->
+  <div id="adm-villages" class="tab-panel">
+    <div class="card">
+      <h2 class="card-title">40 Service Villages Near Indore</h2>
+      <div id="adm-villages-wrap" class="table-wrap"><div class="empty-state">Loading villages...</div></div>
+    </div>
+  </div>
+
+  <!-- SMS LOG -->
+  <div id="adm-sms" class="tab-panel">
+    <div class="card">
+      <div class="card-title">
+        <span>Outgoing Hindi SMS Log</span>
+        <span class="badge badge-green" id="adm-sms-mode">Gateway: simulator</span>
+      </div>
+      <div id="adm-sms-wrap" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="empty-state">Loading SMS log...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- RECORD PAYMENT MODAL -->
+<div class="modal-backdrop" id="adm-pay-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Record Payment</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('adm-pay-modal')">Close</button>
+    </div>
+    <form id="adm-pay-form" class="form-grid" style="grid-template-columns:1fr;">
+      <input type="hidden" id="ap-booking-id" />
+      <div id="ap-info" class="alert alert-info" style="margin:0;"></div>
+      <div class="form-group">
+        <label for="ap-amount">Amount Received (₹)</label>
+        <input id="ap-amount" type="number" step="0.01" min="1" required />
+      </div>
+      <div class="form-group">
+        <label for="ap-method">Method</label>
+        <select id="ap-method">
+          <option value="COD">COD (Cash received)</option>
+          <option value="UPI">UPI (Online received)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="ap-ref">Reference / Receipt Note</label>
+        <input id="ap-ref" type="text" placeholder="UTR number or cash receipt note" />
+      </div>
+      <button type="submit" class="btn btn-primary">Record Payment &amp; Send Hindi Receipt SMS</button>
+    </form>
+  </div>
+</div>
+
+<!-- EDIT BOOKING MODAL -->
+<div class="modal-backdrop" id="adm-edit-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Update Booking / Reassign Operator</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('adm-edit-modal')">Close</button>
+    </div>
+    <form id="adm-edit-form" class="form-grid" style="grid-template-columns:1fr;">
+      <input type="hidden" id="ae-id" />
+      <div id="ae-info" class="alert alert-info" style="margin:0;"></div>
+      <div class="form-group">
+        <label for="ae-status">Status</label>
+        <select id="ae-status">
+          <option value="confirmed">Confirmed</option>
+          <option value="in_progress">In Progress</option>
+          <option value="completed">Completed</option>
+          <option value="cancelled">Cancelled</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="ae-operator">Assigned Operator</label>
+        <select id="ae-operator"></select>
+      </div>
+      <div class="form-group">
+        <label for="ae-qty">Actual Billable Quantity (hours / acres / days)</label>
+        <input id="ae-qty" type="number" step="0.5" min="0.5" />
+        <span class="field-hint">Updating quantity automatically recalculates the bill total.</span>
+      </div>
+      <div class="form-group">
+        <label for="ae-notes">Field Notes</label>
+        <input id="ae-notes" type="text" />
+      </div>
+      <button type="submit" class="btn btn-primary">Save Changes</button>
+    </form>
+  </div>
+</div>
+
+<!-- ADD MACHINE MODAL -->
+<div class="modal-backdrop" id="add-machine-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Add Machine or Tool</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('add-machine-modal')">Close</button>
+    </div>
+    <form id="add-machine-form" class="form-grid">
+      <div class="form-group">
+        <label for="nm-code">Unit Code *</label>
+        <input id="nm-code" type="text" required placeholder="e.g. TR-09 or BS-09" />
+      </div>
+      <div class="form-group">
+        <label for="nm-cat">Category *</label>
+        <select id="nm-cat" required>
+          <option value="tractor">Tractor</option>
+          <option value="seed_drill">Seed Drill</option>
+          <option value="combine_harvester">Combine Harvester</option>
+          <option value="straw_reaper">Straw Reaper</option>
+          <option value="battery_sprayer">Battery Sprayer</option>
+          <option value="water_pump">Water Pump</option>
+        </select>
+      </div>
+      <div class="form-group full">
+        <label for="nm-name">Display Name *</label>
+        <input id="nm-name" type="text" required placeholder="e.g. Tractor 9 (John Deere 5310)" />
+      </div>
+      <div class="form-group">
+        <label for="nm-model">Brand / Model</label>
+        <input id="nm-model" type="text" placeholder="e.g. John Deere 5310" />
+      </div>
+      <div class="form-group">
+        <label for="nm-dep">Deposit (₹, for Small Tools)</label>
+        <input id="nm-dep" type="number" min="0" value="0" />
+      </div>
+      <div class="form-group full">
+        <button type="submit" class="btn btn-primary">Add to Fleet</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/admin.js') }}"></script>
+{% endblock %}

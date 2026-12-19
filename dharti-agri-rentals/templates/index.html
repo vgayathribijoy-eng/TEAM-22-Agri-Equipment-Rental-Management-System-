@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}Dharti Agri Rentals — Farm Machinery Hire near Indore{% endblock %}
+
+{% block content %}
+<section class="hero">
+  <div class="hero-inner">
+    <div>
+      <span class="hero-eyebrow">Serving 40 Villages Near Indore • Soybean &amp; Wheat</span>
+      <h1>Reliable farm machines, right on your field, right on time.</h1>
+      <p>
+        Hire tractors with rotavators, seed drills, combine harvesters, straw reapers, and small tools
+        with trained operators and transparent pricing. Check live machine and operator slots before
+        booking and receive an instant confirmation SMS in simple Hindi.
+      </p>
+      <div class="hero-actions">
+        {% if user and user.role == 'customer' %}
+          <a href="/customer" class="btn btn-accent btn-lg">Book a Machine</a>
+        {% elif user and user.role == 'admin' %}
+          <a href="/admin" class="btn btn-accent btn-lg">Open Admin Console</a>
+        {% elif user and user.role == 'owner' %}
+          <a href="/owner" class="btn btn-accent btn-lg">Open Owner Dashboard</a>
+        {% else %}
+          <a href="/login#signup" class="btn btn-accent btn-lg">Create Farmer Account</a>
+          <a href="/login" class="btn btn-white btn-lg">Login</a>
+        {% endif %}
+        <a href="/availability" class="btn btn-outline btn-lg" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.35);">
+          View Today's Booked Slots
+        </a>
+      </div>
+    </div>
+    <div class="hero-stats-card">
+      <div style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.06em;color:#fde68a;font-weight:700;">
+        Dharti Fleet Ready
+      </div>
+      <div class="hero-stats-grid" id="hero-stats">
+        <div class="hero-stat"><strong>8</strong><span>Tractors + Rotavators</span></div>
+        <div class="hero-stat"><strong>5</strong><span>Seed Drills</span></div>
+        <div class="hero-stat"><strong>2</strong><span>Combine Harvesters</span></div>
+        <div class="hero-stat"><strong>2</strong><span>Straw Reapers</span></div>
+        <div class="hero-stat"><strong>10</strong><span>Trained Operators</span></div>
+        <div class="hero-stat"><strong>40</strong><span>Indore Villages</span></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1>Transparent Rental Rates</h1>
+      <p>Clear billing by hour, acre, or day. Pay easily by UPI or Cash on Delivery (COD).</p>
+    </div>
+    <a href="/availability" class="btn btn-outline">Check Live Machine Availability &rarr;</a>
+  </div>
+
+  <div class="grid-4 mb-3">
+    <div class="service-card">
+      <div class="service-hi hindi-text">ट्रैक्टर + रोटावेटर</div>
+      <h3 style="margin:0;">Tractor + Rotavator</h3>
+      <div class="service-price">₹1,000 <small>/ hour</small></div>
+      <p class="muted" style="margin:0;font-size:0.88rem;">
+        Breaks up soil to prepare your field for sowing. Includes tractor, rotavator, trained operator and diesel.
+      </p>
+      <div class="mt-1"><span class="badge badge-green">Operator + Diesel Included</span></div>
+      <a href="/customer?service=tractor_rotavator" class="btn btn-primary btn-sm mt-1">Check &amp; Book</a>
+    </div>
+
+    <div class="service-card">
+      <div class="service-hi hindi-text">सीड ड्रिल</div>
+      <h3 style="margin:0;">Seed Drill</h3>
+      <div class="service-price">₹900 <small>/ acre</small></div>
+      <p class="muted" style="margin:0;font-size:0.88rem;">
+        Sows soybean or wheat in straight rows at the right depth, pulled by our tractor with an operator.
+      </p>
+      <div class="mt-1"><span class="badge badge-green">Tractor + Operator Included</span></div>
+      <a href="/customer?service=seed_drill" class="btn btn-primary btn-sm mt-1">Check &amp; Book</a>
+    </div>
+
+    <div class="service-card">
+      <div class="service-hi hindi-text">कंबाइन हार्वेस्टर</div>
+      <h3 style="margin:0;">Combine Harvester</h3>
+      <div class="service-price">₹2,000 <small>/ acre</small></div>
+      <p class="muted" style="margin:0;font-size:0.88rem;">
+        Cuts, threshes and cleans your crop in a single fast pass with our specialist operator.
+      </p>
+      <div class="mt-1"><span class="badge badge-green">Operator Included</span></div>
+      <a href="/customer?service=combine_harvester" class="btn btn-primary btn-sm mt-1">Check &amp; Book</a>
+    </div>
+
+    <div class="service-card">
+      <div class="service-hi hindi-text">छोटे उपकरण</div>
+      <h3 style="margin:0;">Small Tools</h3>
+      <div class="service-price">₹300 <small>/ day</small></div>
+      <p class="muted" style="margin:0;font-size:0.88rem;">
+        Battery sprayers (₹500 deposit) and water pumps (₹1,000 deposit) taken home against a refundable deposit.
+      </p>
+      <div class="mt-1"><span class="badge badge-amber">Refundable Deposit</span></div>
+      <a href="/customer?service=small_tools" class="btn btn-primary btn-sm mt-1">Check &amp; Book</a>
+    </div>
+  </div>
+
+  <div class="grid-3 mb-3">
+    <div class="card">
+      <h3 class="card-title">Instant Hindi SMS Confirmation</h3>
+      <p class="muted" style="margin:0 0 10px;font-size:0.9rem;">
+        As soon as you confirm a booking, a simple Hindi message with booking number, machine, time,
+        operator phone number, and bill total is automatically sent to your mobile number.
+      </p>
+      <div class="sms-bubble hindi-text" style="font-size:0.83rem;">नमस्ते रमेश जी! धरती एग्री रेंटल्स में आपकी बुकिंग पक्की हो गई है।
+मशीन: ट्रैक्टर + रोटावेटर (TR-01)
+समय: 07:00 से 10:00 | कुल राशि: ₹3,000</div>
+    </div>
+    <div class="card">
+      <h3 class="card-title">Live Conflict-Free Scheduling</h3>
+      <p class="muted" style="margin:0;font-size:0.9rem;">
+        Every machine and all 10 operators are tracked hour by hour. Once a farmer books a slot,
+        every other customer immediately sees that slot is booked — preventing double bookings.
+      </p>
+      <div class="mt-2">
+        <a href="/availability" class="btn btn-outline btn-sm">Open Today's Schedule Board</a>
+      </div>
+    </div>
+    <div class="card">
+      <h3 class="card-title">One Clear Bill Per Farmer</h3>
+      <p class="muted" style="margin:0;font-size:0.9rem;">
+        Every job, acre, hour, day, and refundable deposit appears on one clean farmer statement.
+        Pay anytime via UPI or COD, with friendly Hindi reminders until the bill is settled.
+      </p>
+      <div class="mt-2">
+        <span class="badge badge-blue">UPI &amp; COD Supported</span>
+        <span class="badge badge-amber">Also available: Straw Reaper (₹700/acre)</span>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

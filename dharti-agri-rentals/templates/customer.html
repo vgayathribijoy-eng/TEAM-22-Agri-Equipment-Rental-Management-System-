@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+{% block title %}Book Machine &amp; Bills — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1>Farmer Portal</h1>
+      <p>Welcome, <strong>{{ user.name }}</strong> ({{ user.phone }}{% if user.village_name %} • {{ user.village_name }}{% endif %})</p>
+    </div>
+    <div class="flex gap-1">
+      <a href="/availability" class="btn btn-outline btn-sm">Full Day Schedule</a>
+      <a href="/bill/{{ user.id }}" class="btn btn-primary btn-sm" target="_blank">Print My Clear Bill</a>
+    </div>
+  </div>
+
+  <!-- Persistent payment reminder banner until balance is zero -->
+  <div id="cust-reminder-banner" class="alert alert-warning" style="display:none;"></div>
+
+  <div class="tabs">
+    <button type="button" class="tab-btn active" data-tab="tab-book">Book a Machine</button>
+    <button type="button" class="tab-btn" data-tab="tab-bookings">My Bookings</button>
+    <button type="button" class="tab-btn" data-tab="tab-bill">My Consolidated Bill</button>
+    <button type="button" class="tab-btn" data-tab="tab-sms">Hindi SMS Inbox</button>
+  </div>
+
+  <!-- TAB 1: BOOKING WIZARD -->
+  <div id="tab-book" class="tab-panel active">
+    <div class="grid-2" style="grid-template-columns:1.35fr 0.85fr;align-items:start;">
+      <div class="card">
+        <h2 class="card-title">New Machine Booking</h2>
+        <div id="booking-error" class="alert alert-error" style="display:none;"></div>
+
+        <form id="booking-form" class="form-grid">
+          <div class="form-group">
+            <label for="b-name">Farmer Name (किसान का नाम) *</label>
+            <input id="b-name" type="text" required value="{{ user.name }}" />
+          </div>
+          <div class="form-group">
+            <label for="b-phone">Mobile Number (SMS जाएगा) *</label>
+            <input id="b-phone" type="tel" required value="{{ user.phone }}" />
+          </div>
+          <div class="form-group">
+            <label for="b-village">Village (गाँव) *</label>
+            <select id="b-village" required></select>
+          </div>
+          <div class="form-group">
+            <label for="b-crop">Crop (फसल) *</label>
+            <select id="b-crop" required>
+              <option value="Wheat">Wheat (गेहूं — Winter / Rabi)</option>
+              <option value="Soybean">Soybean (सोयाबीन — Monsoon / Kharif)</option>
+              <option value="Gram (Chana)">Gram / Chana (चना)</option>
+              <option value="Garlic">Garlic (लहसुन)</option>
+              <option value="Potato">Potato (आलू)</option>
+              <option value="Other">Other Crop</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="b-acres">Field / Land Size (acres / एकड़) *</label>
+            <input id="b-acres" type="number" step="0.5" min="0.5" value="3" required />
+          </div>
+          <div class="form-group">
+            <label for="b-service">Machine / Service *</label>
+            <select id="b-service" required></select>
+          </div>
+
+          <div class="form-group" id="tool-cat-group" style="display:none;">
+            <label for="b-tool-cat">Small Tool Type *</label>
+            <select id="b-tool-cat">
+              <option value="battery_sprayer">Battery Sprayer (₹300/day + ₹500 deposit)</option>
+              <option value="water_pump">Water Pump (₹300/day + ₹1,000 deposit)</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="b-date">Booking Date *</label>
+            <input id="b-date" type="date" required />
+          </div>
+          <div class="form-group" id="start-time-group">
+            <label for="b-start-time">Start Time *</label>
+            <select id="b-start-time" required></select>
+          </div>
+          <div class="form-group">
+            <label for="b-qty" id="b-qty-label">Hours Needed *</label>
+            <input id="b-qty" type="number" step="0.5" min="0.5" value="3" required />
+            <span class="field-hint" id="b-qty-hint">₹1,000 per hour (includes diesel + operator)</span>
+          </div>
+          <div class="form-group">
+            <label for="b-machine">Choose Specific Unit (optional)</label>
+            <select id="b-machine">
+              <option value="">Auto-assign first available unit</option>
+            </select>
+          </div>
+
+          <div class="form-group full">
+            <label for="b-notes">Field Location / Landmark (खेत का पता / नोट)</label>
+            <input id="b-notes" type="text" placeholder="e.g. Near Hanuman Mandir, canal road, plot 2" />
+          </div>
+
+          <!-- Payment Method -->
+          <div class="form-group full">
+            <label>Payment Method (भुगतान का तरीका) *</label>
+            <div class="flex gap-2" style="flex-wrap:wrap;margin-top:2px;">
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;background:var(--bg);padding:9px 14px;border-radius:8px;border:1px solid var(--border-strong);">
+                <input type="radio" name="payment_method" value="COD" checked style="width:auto;" />
+                COD — Cash After Work (नकद)
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;background:var(--accent-soft);padding:9px 14px;border-radius:8px;border:1px solid #fcd34d;">
+                <input type="radio" name="payment_method" value="UPI" style="width:auto;" />
+                UPI — Pay Online (PhonePe / GPay / Paytm)
+              </label>
+            </div>
+          </div>
+
+          <div class="form-group full" id="upi-section" style="display:none;">
+            <div class="upi-box">
+              <div id="upi-qr-wrap"></div>
+              <div>
+                <div style="font-weight:700;color:var(--primary);">Pay via UPI to Dharti Agri Rentals</div>
+                <div style="font-size:0.86rem;margin:2px 0;">UPI ID: <code id="upi-id-display">dhartiagri@upi</code></div>
+                <div class="flex gap-1 mt-1" style="flex-wrap:wrap;align-items:center;">
+                  <a id="upi-deep-link" href="#" class="btn btn-accent btn-sm">Open UPI App</a>
+                  <label style="display:inline-flex;align-items:center;gap:6px;font-weight:600;font-size:0.82rem;cursor:pointer;">
+                    <input type="checkbox" id="b-pay-now" style="width:auto;" />
+                    I have paid now
+                  </label>
+                </div>
+                <input id="b-upi-ref" type="text" placeholder="Optional UTR / UPI reference number" style="margin-top:8px;" />
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group full mt-1">
+            <button type="submit" class="btn btn-primary btn-lg" id="b-submit-btn">
+              Confirm Booking &amp; Send Hindi SMS
+            </button>
+          </div>
+        </form>
+      </div>
+
+      <!-- RIGHT SIDEBAR: LIVE AVAILABILITY & PRICE SUMMARY -->
+      <div style="display:flex;flex-direction:column;gap:16px;">
+        <div class="card" id="live-check-card">
+          <h3 class="card-title">Live Availability &amp; Bill Estimate</h3>
+          <div id="live-check-body" class="muted">Checking machine &amp; operator availability...</div>
+        </div>
+
+        <div class="card">
+          <h3 class="card-title">
+            <span>Booked Slots on Selected Date</span>
+            <a href="/availability" class="btn btn-ghost btn-sm">Full Grid</a>
+          </h3>
+          <div id="mini-schedule" class="muted" style="font-size:0.84rem;">Loading...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 2: MY BOOKINGS -->
+  <div id="tab-bookings" class="tab-panel">
+    <div class="card">
+      <h2 class="card-title">My Bookings</h2>
+      <div id="my-bookings-wrap" class="table-wrap">
+        <div class="empty-state">Loading your bookings...</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 3: CONSOLIDATED BILL -->
+  <div id="tab-bill" class="tab-panel">
+    <div class="card" id="my-bill-wrap">
+      <div class="empty-state">Loading your clear consolidated bill...</div>
+    </div>
+  </div>
+
+  <!-- TAB 4: HINDI SMS INBOX -->
+  <div id="tab-sms" class="tab-panel">
+    <div class="card">
+      <div class="card-title">
+        <span>Hindi SMS Notifications Sent to {{ user.phone }}</span>
+        <span class="badge badge-green" id="sms-mode-badge">Auto SMS</span>
+      </div>
+      <p class="field-hint mb-2">
+        Every booking confirmation, payment receipt, and payment reminder is automatically sent in simple Hindi.
+      </p>
+      <div id="my-sms-list" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="empty-state">Loading SMS messages...</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- BOOKING CONFIRMATION + HINDI SMS MODAL -->
+<div class="modal-backdrop" id="confirm-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Booking Confirmed! (बुकिंग पक्की)</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('confirm-modal')">Close</button>
+    </div>
+    <div id="confirm-modal-body"></div>
+  </div>
+</div>
+
+<!-- PAY PENDING UPI MODAL -->
+<div class="modal-backdrop" id="pay-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Pay Pending Amount via UPI</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('pay-modal')">Close</button>
+    </div>
+    <div id="pay-modal-body"></div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.CURRENT_USER = {{ user | tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/customer.js') }}"></script>
+{% endblock %}

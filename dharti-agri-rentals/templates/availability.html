@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Live Machine &amp; Operator Schedule — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1>Live Machine &amp; Operator Schedule</h1>
+      <p>
+        See which machines and time slots are already booked on any day. Click any <strong>Free</strong> green slot to book it directly.
+      </p>
+    </div>
+    <a href="{{ '/customer' if user else '/login#signup' }}" class="btn btn-accent">
+      {% if user %}Go to Booking Form{% else %}Sign Up to Book{% endif %}
+    </a>
+  </div>
+
+  <div class="card mb-2">
+    <div class="filter-bar" style="margin-bottom:8px;">
+      <div class="form-group">
+        <label for="avail-date">Date</label>
+        <input type="date" id="avail-date" />
+      </div>
+      <div class="form-group">
+        <label for="avail-service">Machine Type</label>
+        <select id="avail-service">
+          <option value="">All Machines &amp; Tools</option>
+          <option value="tractor_rotavator">Tractor + Rotavator (8)</option>
+          <option value="seed_drill">Seed Drill (5 + Tractor)</option>
+          <option value="combine_harvester">Combine Harvester (2)</option>
+          <option value="straw_reaper">Straw Reaper (2 + Tractor)</option>
+          <option value="small_tools">Small Tools Store (12)</option>
+        </select>
+      </div>
+      <div class="flex gap-1" style="padding-bottom:1px;">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-prev-day">&larr; Prev</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-today">Today</button>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-next-day">Next &rarr;</button>
+      </div>
+    </div>
+
+    <div class="legend-row">
+      <span><span class="legend-dot" style="background:#bbf7d0;border:1px solid #86efac;"></span>Available (click to book)</span>
+      <span><span class="legend-dot" style="background:#fee2e2;border:1px solid #fca5a5;"></span>Already Booked</span>
+      <span><span class="legend-dot" style="background:#e2e8f0;border:1px solid #cbd5e1;"></span>Under Maintenance</span>
+      <span class="muted" id="avail-meta-info"></span>
+    </div>
+
+    <div class="availability-wrap" id="avail-board">
+      <div class="empty-state">Loading schedule...</div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.IS_LOGGED_IN = {{ 'true' if user else 'false' }};
+</script>
+<script src="{{ url_for('static', filename='js/availability.js') }}"></script>
+{% endblock %}
