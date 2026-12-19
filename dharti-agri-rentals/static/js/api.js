@@ -1,6 +1,92 @@
 /* Shared API, formatting, modal, and toast helpers for Dharti Agri Rentals */
 
 const Dharti = {
+  THEME_KEY: "dharti-theme",
+
+  getTheme() {
+    const attr = document.documentElement.getAttribute("data-theme");
+    if (attr === "dark" || attr === "light") return attr;
+    try {
+      const saved = localStorage.getItem(this.THEME_KEY);
+      if (saved === "dark" || saved === "light") return saved;
+    } catch (_) {}
+    return window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches
+      ? "dark"
+      : "light";
+  },
+
+  applyTheme(theme, persist = false) {
+    const next = theme === "dark" ? "dark" : "light";
+    document.documentElement.setAttribute("data-theme", next);
+    document.documentElement.style.colorScheme = next;
+    if (persist) {
+      try {
+        localStorage.setItem(this.THEME_KEY, next);
+      } catch (_) {}
+    }
+    this.syncThemeToggle(next);
+  },
+
+  syncThemeToggle(theme) {
+    const btn = document.getElementById("theme-toggle");
+    if (!btn) return;
+    const isDark = theme === "dark";
+    const labelText = isDark ? "Light" : "Dark";
+    const actionLabel = isDark ? "Switch to light mode" : "Switch to dark mode";
+    btn.setAttribute("aria-label", actionLabel);
+    btn.setAttribute("aria-pressed", String(isDark));
+    btn.setAttribute("title", actionLabel);
+    const labelEl = btn.querySelector(".theme-toggle-label");
+    if (labelEl) labelEl.textContent = labelText;
+  },
+
+  toggleTheme() {
+    const root = document.documentElement;
+    root.classList.add("theme-transitioning");
+    const next = this.getTheme() === "dark" ? "light" : "dark";
+    this.applyTheme(next, true);
+    window.clearTimeout(this._themeTimer);
+    this._themeTimer = window.setTimeout(() => {
+      root.classList.remove("theme-transitioning");
+    }, 280);
+  },
+
+  initTheme() {
+    this.applyTheme(this.getTheme(), false);
+    const btn = document.getElementById("theme-toggle");
+    if (btn && !btn.dataset.themeBound) {
+      btn.dataset.themeBound = "true";
+      btn.addEventListener("click", () => this.toggleTheme());
+    }
+    if (window.matchMedia && !this._mqBound) {
+      this._mqBound = true;
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      const onChange = (e) => {
+        let saved = null;
+        try {
+          saved = localStorage.getItem(this.THEME_KEY);
+        } catch (_) {}
+        if (saved !== "dark" && saved !== "light") {
+          this.applyTheme(e.matches ? "dark" : "light", false);
+        }
+      };
+      if (typeof mq.addEventListener === "function") {
+        mq.addEventListener("change", onChange);
+      } else if (typeof mq.addListener === "function") {
+        mq.addListener(onChange);
+      }
+    }
+    // Sync across open tabs when localStorage changes
+    if (!this._storageBound) {
+      this._storageBound = true;
+      window.addEventListener("storage", (e) => {
+        if (e.key === this.THEME_KEY && (e.newValue === "dark" || e.newValue === "light")) {
+          this.applyTheme(e.newValue, false);
+        }
+      });
+    }
+  },
+
   async api(url, options = {}) {
     const config = {
       credentials: "same-origin",
@@ -153,7 +239,7 @@ const Dharti = {
         }
       }
     }
-    return `<svg viewBox="0 0 ${size} ${size}" width="92" height="92" style="background:#fff;padding:4px;border:1px solid #dfd9cb;border-radius:6px" aria-label="UPI payment QR preview">${rects}</svg>`;
+    return `<svg viewBox="0 0 ${size} ${size}" width="92" height="92" style="background:#fff;padding:4px;border:1px solid var(--border-strong);border-radius:6px" aria-label="UPI payment QR preview">${rects}</svg>`;
   },
 
   initTabs(containerSelector = "body") {
@@ -176,3 +262,9 @@ document.addEventListener("click", (e) => {
     e.target.classList.remove("open");
   }
 });
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", () => Dharti.initTheme());
+} else {
+  Dharti.initTheme();
+}

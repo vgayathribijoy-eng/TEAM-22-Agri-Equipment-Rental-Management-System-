@@ -48,6 +48,15 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 DHARTI_UPI_ID = os.environ.get("DHARTI_UPI_ID", "dhartiagri@upi")
 DHARTI_UPI_NAME = os.environ.get("DHARTI_UPI_NAME", "Dharti Agri Rentals")
 
+
+@app.context_processor
+def inject_language():
+    lang = request.cookies.get("dharti_lang", "en")
+    if lang not in ("en", "hi"):
+        lang = "en"
+    return {"lang": lang}
+
+
 # Initialize & seed database idempotently on startup
 seed_database()
 
@@ -1622,4 +1631,4 @@ def api_owner_export_csv():
 
 
 if __name__ == "__main__":
-    app.run(debug=True, host="127.0.0.1", port=5050)
+    app.run(debug=True, port=5001)

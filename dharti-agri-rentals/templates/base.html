@@ -1,9 +1,33 @@
 <!doctype html>
-<html lang="en">
+<html lang="{{ lang or 'en' }}">
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
   <title>{% block title %}Dharti Agri Rentals — Indore{% endblock %}</title>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("dharti-theme");
+        var theme = (saved === "dark" || saved === "light")
+          ? saved
+          : (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+        document.documentElement.style.colorScheme = theme;
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "light");
+        document.documentElement.style.colorScheme = "light";
+      }
+      try {
+        var savedLang = localStorage.getItem("dharti_lang");
+        var lang = (savedLang === "hi" || savedLang === "en")
+          ? savedLang
+          : (document.documentElement.getAttribute("lang") === "hi" ? "hi" : "en");
+        document.documentElement.setAttribute("lang", lang);
+        document.documentElement.setAttribute("data-lang", lang);
+      } catch (e) {}
+    })();
+  </script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}" />
   {% block head %}{% endblock %}
 </head>
@@ -14,10 +38,10 @@
         <span class="brand-icon">D</span>
         <span>
           Dharti Agri Rentals
-          <small>धरती एग्री रेंटल्स • 40 Villages near Indore</small>
+          <small>धरती एग्री रेंटल्स</small>
         </span>
       </a>
-      <nav class="nav-links">
+      <nav class="nav-links" aria-label="Main navigation">
         <a href="/" class="{% if request.path == '/' %}active{% endif %}">Home</a>
         <a href="/availability" class="{% if request.path == '/availability' %}active{% endif %}">Live Schedule</a>
         {% if user %}
@@ -41,6 +65,36 @@
           <a href="/login" class="btn btn-accent btn-sm">Login / Sign Up</a>
         {% endif %}
       </nav>
+      <div class="nav-controls">
+        <div class="lang-switch no-i18n" role="group" aria-label="Language mode">
+          <button type="button" data-lang-switch="en" onclick="DhartiLang.set('en')" class="{% if (lang or 'en') != 'hi' %}active{% endif %}" aria-pressed="{{ 'true' if (lang or 'en') != 'hi' else 'false' }}">EN</button>
+          <button type="button" data-lang-switch="hi" onclick="DhartiLang.set('hi')" class="{% if lang == 'hi' %}active{% endif %}" aria-pressed="{{ 'true' if lang == 'hi' else 'false' }}">हिंदी</button>
+        </div>
+        <button
+          type="button"
+          id="theme-toggle"
+          class="theme-toggle"
+          aria-label="Switch to dark mode"
+          aria-pressed="false"
+          title="Toggle light / dark theme"
+        >
+          <svg class="theme-icon icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+          <svg class="theme-icon icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2"></path>
+            <path d="M12 20v2"></path>
+            <path d="m4.93 4.93 1.41 1.41"></path>
+            <path d="m17.66 17.66 1.41 1.41"></path>
+            <path d="M2 12h2"></path>
+            <path d="M20 12h2"></path>
+            <path d="m6.34 17.66-1.41 1.41"></path>
+            <path d="m19.07 4.93-1.41 1.41"></path>
+          </svg>
+          <span class="theme-toggle-label">Theme</span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -49,11 +103,12 @@
   </main>
 
   <footer class="site-footer">
-    <strong>Dharti Agri Rentals (धरती एग्री रेंटल्स)</strong> — Serving 1,200+ farmers across 40 villages near Indore, MP.
+    <strong>Dharti Agri Rentals</strong> <span>— Indore, MP.</span>
     <br />
-    Soybean (Monsoon / Kharif) &amp; Wheat (Winter / Rabi) • Operating Hours: 06:00 AM – 08:00 PM • UPI &amp; COD accepted
+    <span>Soybean (Monsoon / Kharif) &amp; Wheat (Winter / Rabi) • Operating Hours: 06:00 AM – 08:00 PM • UPI &amp; COD accepted</span>
   </footer>
 
+  <script src="{{ url_for('static', filename='js/i18n.js') }}"></script>
   <script src="{{ url_for('static', filename='js/api.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>
