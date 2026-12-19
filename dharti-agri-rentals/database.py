@@ -48,6 +48,8 @@ CREATE TABLE IF NOT EXISTS users (
     panchayat TEXT NOT NULL DEFAULT '',
     pin_code TEXT NOT NULL DEFAULT '',
     preferred_language TEXT NOT NULL DEFAULT 'Hindi',
+    sms_consent INTEGER NOT NULL DEFAULT 0,
+    whatsapp_consent INTEGER NOT NULL DEFAULT 0,
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -134,6 +136,8 @@ CREATE TABLE IF NOT EXISTS bookings (
     pin_code TEXT NOT NULL DEFAULT '',
     source TEXT NOT NULL DEFAULT 'web',
     call_id INTEGER,
+    sms_consent INTEGER NOT NULL DEFAULT 0,
+    whatsapp_consent INTEGER NOT NULL DEFAULT 0,
     sms_sent_at TEXT,
     reminder_count INTEGER NOT NULL DEFAULT 0,
     last_reminder_at TEXT,
@@ -249,6 +253,29 @@ CREATE TABLE IF NOT EXISTS calls (
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS notifications (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    booking_id INTEGER NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+    farmer_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    phone TEXT NOT NULL,
+    channel TEXT NOT NULL CHECK (channel IN ('sms', 'whatsapp')),
+    message_hindi TEXT NOT NULL,
+    template_name TEXT NOT NULL DEFAULT '',
+    provider TEXT NOT NULL DEFAULT 'none',
+    provider_message_id TEXT NOT NULL DEFAULT '',
+    submission_status TEXT NOT NULL DEFAULT 'pending' CHECK (submission_status IN (
+        'pending', 'submitted', 'failed', 'not_sent', 'skipped_no_consent'
+    )),
+    delivery_status TEXT NOT NULL DEFAULT 'not_sent' CHECK (delivery_status IN (
+        'not_sent', 'queued', 'sent', 'delivered', 'read', 'failed', 'undelivered', 'skipped_no_consent'
+    )),
+    error_details TEXT NOT NULL DEFAULT '',
+    is_demo INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    UNIQUE(booking_id, channel)
+);
+
 CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(booking_date, end_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_machine ON bookings(machine_id, booking_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_tractor ON bookings(coupled_tractor_id, booking_date);
@@ -263,6 +290,8 @@ CREATE INDEX IF NOT EXISTS idx_sms_recipient ON sms_messages(recipient_user_id);
 CREATE INDEX IF NOT EXISTS idx_calls_status ON calls(status);
 CREATE INDEX IF NOT EXISTS idx_calls_phone ON calls(caller_phone);
 CREATE INDEX IF NOT EXISTS idx_calls_created ON calls(created_at);
+CREATE INDEX IF NOT EXISTS idx_notifications_booking ON notifications(booking_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_provider_id ON notifications(provider_message_id);
 """
 
 
@@ -345,6 +374,8 @@ def _migrate_constraints(conn: sqlite3.Connection) -> None:
         ("panchayat", "TEXT NOT NULL DEFAULT ''"),
         ("pin_code", "TEXT NOT NULL DEFAULT ''"),
         ("preferred_language", "TEXT NOT NULL DEFAULT 'Hindi'"),
+        ("sms_consent", "INTEGER NOT NULL DEFAULT 0"),
+        ("whatsapp_consent", "INTEGER NOT NULL DEFAULT 0"),
     ])
 
     machines_sql = _table_sql(conn, "machines")
@@ -385,6 +416,8 @@ def _migrate_constraints(conn: sqlite3.Connection) -> None:
         ("pin_code", "TEXT NOT NULL DEFAULT ''"),
         ("source", "TEXT NOT NULL DEFAULT 'web'"),
         ("call_id", "INTEGER"),
+        ("sms_consent", "INTEGER NOT NULL DEFAULT 0"),
+        ("whatsapp_consent", "INTEGER NOT NULL DEFAULT 0"),
     ])
 
     sms_sql = _table_sql(conn, "sms_messages")

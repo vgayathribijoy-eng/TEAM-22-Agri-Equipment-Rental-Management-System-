@@ -789,10 +789,14 @@
           land_acres: Number(document.getElementById("cb-acres").value || 0),
           payment_method: document.getElementById("cb-payment").value,
           field_notes: document.getElementById("cb-notes").value.trim(),
+          sms_consent: Boolean(document.getElementById("cb-sms-consent")?.checked),
+          whatsapp_consent: Boolean(document.getElementById("cb-wa-consent")?.checked),
         },
       });
       Dharti.toast(res.message, "success");
       await Promise.all([loadBookings(), loadOverview(), loadSms(), loadCallHistory()]);
+
+      renderDualNotifications(res.booking, res.notifications);
 
       // Preload Hindi SMS preview
       const prev = res.sms_preview;
@@ -858,6 +862,74 @@
 
   document.getElementById("cbk-q").addEventListener("input", loadBookings);
   document.getElementById("cbk-source").addEventListener("change", renderBookings);
+
+  function dualNotifBadge(status) {
+    const map = {
+      delivered: ["badge-green", "Delivered"],
+      read: ["badge-green", "Read"],
+      sent: ["badge-green", "Sent"],
+      queued: ["badge-amber", "Queued"],
+      failed: ["badge-red", "Failed"],
+      undelivered: ["badge-red", "Undelivered"],
+      not_sent: ["badge-slate", "Not sent"],
+      skipped_no_consent: ["badge-slate", "Not sent (No Consent)"],
+    };
+    const [cls, label] = map[status] || ["badge-slate", status || "Not sent"];
+    return `<span class="badge ${cls}">${Dharti.esc(label)}</span>`;
+  }
+
+  function renderDualNotifications(booking, notifications) {
+    const card = document.getElementById("cc-dual-notif-card");
+    const grid = document.getElementById("cc-dual-notif-grid");
+    const phoneEl = document.getElementById("cc-dual-phone");
+    if (!card || !grid || !notifications) return;
+
+    card.classList.remove("hidden");
+    phoneEl.textContent = `${booking.booking_code} • ${booking.farmer_phone}`;
+
+    const channels = [
+      { key: "sms", title: "SMS Confirmation (Hindi)" },
+      { key: "whatsapp", title: "WhatsApp Confirmation (Hindi)" },
+    ];
+
+    grid.innerHTML = channels.map(({ key, title }) => {
+      const n = notifications[key];
+      if (!n) {
+        return `<div class="cc-price-box"><strong>${title}</strong><div class="field-hint">Not created</div></div>`;
+      }
+      const canRetry = ["failed", "undelivered", "not_sent"].includes(n.delivery_status);
+      return `
+        <div class="cc-price-box" style="display:flex;flex-direction:column;gap:8px;">
+          <div class="flex-between" style="gap:8px;">
+            <strong>${Dharti.esc(title)}</strong>
+            ${dualNotifBadge(n.delivery_status)}
+          </div>
+          <div class="field-hint">Phone: ${Dharti.esc(n.phone)} • Provider: ${Dharti.esc(n.provider)}</div>
+          ${n.error_details ? `<div class="field-hint" style="color:var(--red);">${Dharti.esc(n.error_details)}</div>` : ""}
+          <div class="sms-bubble hindi-text" style="font-size:0.8rem;margin:0;">${Dharti.esc(n.message_hindi)}</div>
+          ${canRetry
+            ? `<div><button type="button" class="btn btn-outline btn-sm" data-cc-retry="${key}" data-bk="${booking.id}">Retry ${key.toUpperCase()}</button></div>`
+            : ""}
+        </div>`;
+    }).join("");
+
+    grid.querySelectorAll("[data-cc-retry]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const r = await Dharti.api(`/api/bookings/${btn.dataset.bk}/notifications/${btn.dataset.ccRetry}/retry`, { method: "POST" });
+          Dharti.toast(r.message, ["sent", "delivered", "read"].includes(r.notification.delivery_status) ? "success" : "info");
+          const fresh = await Dharti.api(`/api/bookings/${btn.dataset.bk}/notifications`);
+          renderDualNotifications(booking, fresh.notifications);
+          await loadSms();
+        } catch (err) {
+          Dharti.toast(err.message, "error");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  }
 
   // ---------------------------------------------------------------------------
   // Hindi SMS Preview, Approval, History & Resend

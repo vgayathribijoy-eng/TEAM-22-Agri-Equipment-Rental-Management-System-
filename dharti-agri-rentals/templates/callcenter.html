@@ -359,6 +359,21 @@
           </div>
 
           <div class="form-group full">
+            <label>Farmer Notification Consent</label>
+            <div class="flex gap-2" style="flex-wrap:wrap;margin-top:4px;">
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;background:var(--surface-elevated);padding:8px 12px;border-radius:8px;border:1px solid var(--border-strong);">
+                <input type="checkbox" id="cb-sms-consent" style="width:auto;" />
+                SMS Confirmation Consent (Hindi)
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;background:var(--green-soft);color:var(--green-text);padding:8px 12px;border-radius:8px;border:1px solid var(--green-border);">
+                <input type="checkbox" id="cb-wa-consent" style="width:auto;" />
+                WhatsApp Confirmation Consent (Hindi)
+              </label>
+            </div>
+            <span class="field-hint">Record farmer consent per channel before confirming booking.</span>
+          </div>
+
+          <div class="form-group full">
             <div id="cb-availability-box" class="cc-price-box">
               Click <strong>Check Availability &amp; Price</strong> to verify machine/operator slots and calculate exact charges.
             </div>
@@ -398,8 +413,16 @@
       </div>
     </div>
 
-    <!-- 7. HINDI SMS CONFIRMATION -->
+    <!-- 7. HINDI SMS & WHATSAPP CONFIRMATION -->
     <div id="cc-sms" class="tab-panel">
+      <div class="card mb-2 hidden" id="cc-dual-notif-card">
+        <div class="card-title">
+          <span>Automatic Booking Confirmations (SMS + WhatsApp)</span>
+          <span class="field-hint" id="cc-dual-phone"></span>
+        </div>
+        <div class="grid-2" id="cc-dual-notif-grid"></div>
+      </div>
+
       <div class="card mb-2">
         <div class="card-title">
           <span>Hindi SMS Confirmation Preview &amp; Send</span>

@@ -143,6 +143,22 @@
             </div>
           </div>
 
+          <!-- Farmer Notification Consent -->
+          <div class="form-group full">
+            <label>Booking Confirmation Consent (सूचना सहमति)</label>
+            <div class="flex gap-2" style="flex-wrap:wrap;margin-top:4px;">
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;background:var(--surface-elevated);padding:9px 14px;border-radius:8px;border:1px solid var(--border-strong);">
+                <input type="checkbox" id="b-sms-consent" style="width:auto;" />
+                Send Hindi SMS confirmation to my mobile
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;background:var(--green-soft);color:var(--green-text);padding:9px 14px;border-radius:8px;border:1px solid var(--green-border);">
+                <input type="checkbox" id="b-wa-consent" style="width:auto;" />
+                Send Hindi WhatsApp confirmation to my mobile
+              </label>
+            </div>
+            <span class="field-hint">Select each channel you wish to receive booking confirmations on.</span>
+          </div>
+
           <div class="form-group full mt-1">
             <button type="submit" class="btn btn-primary btn-lg" id="b-submit-btn">
               Confirm Booking

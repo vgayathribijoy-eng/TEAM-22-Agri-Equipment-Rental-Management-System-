@@ -2,7 +2,10 @@
 
 import csv
 import functools
+import hashlib
+import hmac
 import io
+import json
 import os
 import re
 import urllib.parse
@@ -33,6 +36,12 @@ from booking_engine import (
 from database import get_connection
 from email_service import build_bill_email_body, send_bill_email
 from seed_data import seed_database
+from services.notification_service import (
+    get_booking_notifications,
+    retry_booking_notification,
+    send_booking_notifications,
+)
+from services.whatsapp_service import get_whatsapp_gateway_status
 from sms_service import (
     build_booking_confirmation_hindi,
     build_payment_receipt_hindi,
@@ -593,6 +602,8 @@ def api_create_booking():
     field_notes = str(data.get("field_notes", "")).strip()
     upi_ref = str(data.get("upi_ref", "")).strip()
     pay_now = bool(data.get("pay_now", False))
+    sms_consent = bool(data.get("sms_consent", False))
+    whatsapp_consent = bool(data.get("whatsapp_consent", False))
     tool_category = data.get("tool_category") or None
     pref_machine_id = data.get("machine_id") or None
     pref_operator_id = data.get("operator_id") or None
@@ -699,8 +710,8 @@ def api_create_booking():
                 start_time, end_time, duration_hours, billing_unit, quantity,
                 hours_logged, acres_logged, days_logged, rate, subtotal,
                 deposit_amount, total_amount, payment_method, payment_status,
-                paid_amount, upi_ref, status, field_notes, sms_sent_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)
+                paid_amount, upi_ref, status, field_notes, sms_consent, whatsapp_consent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?, ?)
             """,
             (
                 booking_code,
@@ -734,10 +745,16 @@ def api_create_booking():
                 paid_amount,
                 upi_ref,
                 field_notes,
-                now_str,
+                1 if sms_consent else 0,
+                1 if whatsapp_consent else 0,
             ),
         )
         booking_id = cur.lastrowid
+
+        db.execute(
+            "UPDATE users SET sms_consent = ?, whatsapp_consent = ? WHERE id = ?",
+            (1 if sms_consent else 0, 1 if whatsapp_consent else 0, customer_id),
+        )
 
         if paid_amount > 0:
             db.execute(
@@ -754,9 +771,19 @@ def api_create_booking():
         db.rollback()
         raise
 
+    # Dispatch SMS + WhatsApp independently AFTER booking is safely committed
+    notifications = send_booking_notifications(
+        db,
+        booking_id,
+        sms_consent=sms_consent,
+        whatsapp_consent=whatsapp_consent,
+        sms_callback_url=_absolute_callback_url("/webhooks/twilio/sms-status"),
+    )
+    full_booking = fetch_full_booking(db, booking_id)
     full_booking["upi_link"] = make_upi_link(full_booking["due_amount"] or full_booking["total_amount"], f"Dharti {booking_code}")
     return jsonify({
         "booking": full_booking,
+        "notifications": notifications,
         "message": "Booking confirmed!",
     }), 201
 
@@ -2095,6 +2122,7 @@ def api_callcenter_overview():
         "recent_bookings": recent_bookings,
         "telephony": get_telephony_config_status(),
         "sms_gateway": get_sms_gateway_status(),
+        "whatsapp_gateway": get_whatsapp_gateway_status(),
     })
 
 
@@ -2511,6 +2539,8 @@ def api_callcenter_create_booking():
     pref_operator_id = data.get("operator_id") or None
     req_hours = data.get("requested_hours") or None
     call_id = int(data["call_id"]) if data.get("call_id") else None
+    sms_consent = bool(data.get("sms_consent", False))
+    whatsapp_consent = bool(data.get("whatsapp_consent", False))
 
     farmer_name = str(data.get("farmer_name", "")).strip()
     farmer_phone = normalize_phone(data.get("farmer_phone", ""))
@@ -2566,22 +2596,30 @@ def api_callcenter_create_booking():
                         address = CASE WHEN ? != '' THEN ? ELSE address END,
                         district = CASE WHEN ? != '' THEN ? ELSE district END,
                         panchayat = CASE WHEN ? != '' THEN ? ELSE panchayat END,
-                        pin_code = CASE WHEN ? != '' THEN ? ELSE pin_code END
+                        pin_code = CASE WHEN ? != '' THEN ? ELSE pin_code END,
+                        sms_consent = ?,
+                        whatsapp_consent = ?
                     WHERE id = ?
                     """,
-                    (farmer_name, village["id"], address, address, district, district, panchayat, panchayat, pin_code, pin_code, customer_id),
+                    (
+                        farmer_name, village["id"], address, address, district, district,
+                        panchayat, panchayat, pin_code, pin_code,
+                        1 if sms_consent else 0, 1 if whatsapp_consent else 0, customer_id,
+                    ),
                 )
         else:
             cur_u = db.execute(
                 """
                 INSERT INTO users (
                     username, phone, name, role, village_id,
-                    address, district, panchayat, pin_code, preferred_language, password_hash
-                ) VALUES (NULL, ?, ?, 'customer', ?, ?, ?, ?, ?, 'Malayalam', ?)
+                    address, district, panchayat, pin_code, preferred_language,
+                    sms_consent, whatsapp_consent, password_hash
+                ) VALUES (NULL, ?, ?, 'customer', ?, ?, ?, ?, ?, 'Malayalam', ?, ?, ?)
                 """,
                 (
                     farmer_phone, farmer_name, village["id"],
                     address, district, panchayat, pin_code,
+                    1 if sms_consent else 0, 1 if whatsapp_consent else 0,
                     generate_password_hash(farmer_phone[-4:]),
                 ),
             )
@@ -2624,8 +2662,9 @@ def api_callcenter_create_booking():
                 hours_logged, acres_logged, days_logged, rate, subtotal,
                 deposit_amount, total_amount, payment_method, payment_status,
                 paid_amount, upi_ref, status, field_notes,
-                address, district, panchayat, pin_code, source, call_id
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', 0, '', 'confirmed', ?, ?, ?, ?, ?, 'callcenter', ?)
+                address, district, panchayat, pin_code, source, call_id,
+                sms_consent, whatsapp_consent
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'unpaid', 0, '', 'confirmed', ?, ?, ?, ?, ?, 'callcenter', ?, ?, ?)
             """,
             (
                 booking_code, customer_id, farmer_name, farmer_phone, village["id"],
@@ -2638,6 +2677,7 @@ def api_callcenter_create_booking():
                 pricing["rate"], pricing["subtotal"], pricing["deposit_amount"], pricing["total_amount"],
                 payment_method, field_notes,
                 address, district, panchayat, pin_code, call_id,
+                1 if sms_consent else 0, 1 if whatsapp_consent else 0,
             ),
         )
         booking_id = cur.lastrowid
@@ -2660,8 +2700,19 @@ def api_callcenter_create_booking():
         db.rollback()
         raise
 
+    # Automatically dispatch BOTH SMS & WhatsApp independently after booking commit
+    notifications = send_booking_notifications(
+        db,
+        booking_id,
+        sms_consent=sms_consent,
+        whatsapp_consent=whatsapp_consent,
+        sms_callback_url=_absolute_callback_url("/webhooks/twilio/sms-status"),
+    )
+    full_booking = fetch_full_booking(db, booking_id)
+
     return jsonify({
         "booking": full_booking,
+        "notifications": notifications,
         "sms_preview": {
             "booking_id": booking_id,
             "booking_code": full_booking["booking_code"],
@@ -2671,7 +2722,7 @@ def api_callcenter_create_booking():
             "source_language": src_lang,
             "target_language": "Hindi",
         },
-        "message": f"Booking {full_booking['booking_code']} saved to shared database. Review the Hindi SMS preview before sending.",
+        "message": f"Booking {full_booking['booking_code']} saved to shared database.",
     }), 201
 
 
@@ -2921,8 +2972,108 @@ def twilio_sms_status_webhook():
             """,
             (mapped, err, err, message_sid),
         )
+        db.execute(
+            """
+            UPDATE notifications
+            SET delivery_status = ?,
+                error_details = CASE WHEN ? != '' THEN ? ELSE error_details END,
+                updated_at = datetime('now', 'localtime')
+            WHERE provider_message_id = ? AND channel = 'sms'
+            """,
+            (mapped, err, err, message_sid),
+        )
         db.commit()
     return ("", 204)
+
+
+@app.get("/api/bookings/<int:booking_id>/notifications")
+@login_required
+def api_booking_notifications(booking_id: int):
+    db = get_db()
+    booking = db.execute("SELECT id, customer_id FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+    if not booking:
+        return jsonify({"error": "Booking not found."}), 404
+    if g.user["role"] == "customer" and booking["customer_id"] != g.user["id"]:
+        return jsonify({"error": "Access denied."}), 403
+    return jsonify({
+        "booking_id": booking_id,
+        "notifications": get_booking_notifications(db, booking_id),
+    })
+
+
+@app.post("/api/bookings/<int:booking_id>/notifications/<channel>/retry")
+@login_required
+def api_retry_booking_notification(booking_id: int, channel: str):
+    if channel not in ("sms", "whatsapp"):
+        return jsonify({"error": "Channel must be 'sms' or 'whatsapp'."}), 400
+    db = get_db()
+    booking = db.execute("SELECT id, customer_id FROM bookings WHERE id = ?", (booking_id,)).fetchone()
+    if not booking:
+        return jsonify({"error": "Booking not found."}), 404
+    if g.user["role"] == "customer" and booking["customer_id"] != g.user["id"]:
+        return jsonify({"error": "Access denied."}), 403
+
+    row, did_attempt = retry_booking_notification(
+        db,
+        booking_id,
+        channel,
+        sms_callback_url=_absolute_callback_url("/webhooks/twilio/sms-status"),
+    )
+    return jsonify({
+        "notification": row,
+        "retried": did_attempt,
+        "message": (
+            f"{channel.upper()} already {row['delivery_status']} — duplicate send prevented."
+            if not did_attempt
+            else f"{channel.upper()} retry status: {row['delivery_status']}"
+        ),
+    })
+
+
+@app.route("/webhooks/whatsapp/status", methods=["GET", "POST"])
+def whatsapp_status_webhook():
+    """Official Meta WhatsApp Business Cloud API webhook for verification & delivery/read status."""
+    if request.method == "GET":
+        verify_token = os.environ.get("META_WHATSAPP_VERIFY_TOKEN", "").strip()
+        mode = request.args.get("hub.mode", "")
+        token = request.args.get("hub.verify_token", "")
+        challenge = request.args.get("hub.challenge", "")
+        if mode == "subscribe" and verify_token and hmac.compare_digest(token, verify_token):
+            return Response(challenge, status=200, mimetype="text/plain")
+        return Response("Forbidden", status=403)
+
+    app_secret = os.environ.get("META_APP_SECRET", "").strip()
+    if app_secret:
+        sig_header = request.headers.get("X-Hub-Signature-256", "")
+        expected = "sha256=" + hmac.new(app_secret.encode("utf-8"), request.get_data(), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(sig_header, expected):
+            return Response("Invalid signature", status=403)
+
+    payload = request.get_json(silent=True) or {}
+    db = get_db()
+    for entry in payload.get("entry") or []:
+        for change in entry.get("changes") or []:
+            value = change.get("value") or {}
+            for st in value.get("statuses") or []:
+                wa_id = str(st.get("id", "")).strip()
+                raw_status = str(st.get("status", "")).lower().strip()
+                if not wa_id or raw_status not in ("sent", "delivered", "read", "failed"):
+                    continue
+                err_txt = ""
+                if raw_status == "failed" and st.get("errors"):
+                    err_txt = str(st["errors"][0].get("title") or st["errors"][0].get("message") or "Delivery failed")
+                db.execute(
+                    """
+                    UPDATE notifications
+                    SET delivery_status = ?,
+                        error_details = CASE WHEN ? != '' THEN ? ELSE error_details END,
+                        updated_at = datetime('now', 'localtime')
+                    WHERE provider_message_id = ? AND channel = 'whatsapp'
+                    """,
+                    (raw_status, err_txt, err_txt, wa_id),
+                )
+    db.commit()
+    return ("", 200)
 
 
 if __name__ == "__main__":

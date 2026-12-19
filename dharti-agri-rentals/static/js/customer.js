@@ -273,9 +273,11 @@
           payment_method: payMethod,
           pay_now: payMethod === "UPI" && els.payNow.checked,
           upi_ref: els.upiRef.value.trim(),
+          sms_consent: Boolean(document.getElementById("b-sms-consent")?.checked),
+          whatsapp_consent: Boolean(document.getElementById("b-wa-consent")?.checked),
         },
       });
-      showConfirmationModal(res.booking);
+      showConfirmationModal(res.booking, res.notifications);
       Dharti.toast("Booking confirmed!", "success");
       await Promise.all([loadMyBookings(), loadMyBill(), runAvailabilityCheck()]);
     } catch (err) {
@@ -288,8 +290,42 @@
     }
   }
 
-  function showConfirmationModal(b) {
+  function notifBadge(status) {
+    const map = {
+      delivered: ["badge-green", "Delivered"],
+      read: ["badge-green", "Read"],
+      sent: ["badge-green", "Sent"],
+      queued: ["badge-amber", "Queued"],
+      failed: ["badge-red", "Failed"],
+      undelivered: ["badge-red", "Undelivered"],
+      not_sent: ["badge-slate", "Not Sent"],
+      skipped_no_consent: ["badge-slate", "Not Sent (No Consent)"],
+    };
+    const [cls, label] = map[status] || ["badge-slate", status || "Not Sent"];
+    return `<span class="badge ${cls}">${Dharti.esc(label)}</span>`;
+  }
+
+  function renderNotifBox(title, n, bookingId, channel) {
+    if (!n) return "";
+    const canRetry = ["failed", "undelivered", "not_sent"].includes(n.delivery_status);
+    return `
+      <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--surface-elevated);margin-top:8px;">
+        <div class="flex-between" style="gap:8px;margin-bottom:6px;">
+          <strong>${Dharti.esc(title)} (${Dharti.esc(n.phone)})</strong>
+          <div class="flex gap-1" style="align-items:center;">
+            ${notifBadge(n.delivery_status)}
+            ${canRetry ? `<button type="button" class="btn btn-outline btn-sm" data-cust-retry="${channel}" data-bk="${bookingId}">Retry</button>` : ""}
+          </div>
+        </div>
+        ${n.error_details ? `<div class="field-hint" style="margin-bottom:6px;">${Dharti.esc(n.error_details)}</div>` : ""}
+        <div class="sms-bubble hindi-text" style="font-size:0.82rem;margin:0;">${Dharti.esc(n.message_hindi)}</div>
+      </div>`;
+  }
+
+  function showConfirmationModal(b, notifications) {
     const body = document.getElementById("confirm-modal-body");
+    const smsN = notifications && notifications.sms;
+    const waN = notifications && notifications.whatsapp;
     body.innerHTML = `
       <div class="alert alert-success">
         Booking <strong>${Dharti.esc(b.booking_code)}</strong> is confirmed for <strong>${Dharti.fmtDate(b.booking_date)}</strong>${b.end_date && b.end_date !== b.booking_date ? ` to <strong>${Dharti.fmtDate(b.end_date)}</strong>` : ""} (${b.start_time}–${b.end_time}).
@@ -306,11 +342,28 @@
           <strong style="color:var(--primary);">${Dharti.inr(b.total_amount)} (${b.payment_method} • ${b.payment_status.toUpperCase()})</strong>
         </div>
       </div>
+      <div id="cust-notif-wrap">
+        ${renderNotifBox("Hindi SMS", smsN, b.id, "sms")}
+        ${renderNotifBox("Hindi WhatsApp", waN, b.id, "whatsapp")}
+      </div>
       <div class="flex gap-1 mt-2" style="justify-content:flex-end;">
         <a href="/bill/${b.customer_id}" target="_blank" class="btn btn-outline btn-sm">Print Bill</a>
         <button type="button" class="btn btn-primary btn-sm" onclick="Dharti.closeModal('confirm-modal')">Done</button>
       </div>
     `;
+    body.querySelectorAll("[data-cust-retry]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        btn.disabled = true;
+        try {
+          const r = await Dharti.api(`/api/bookings/${btn.dataset.bk}/notifications/${btn.dataset.custRetry}/retry`, { method: "POST" });
+          Dharti.toast(r.message, r.notification.delivery_status === "sent" ? "success" : "info");
+          const fresh = await Dharti.api(`/api/bookings/${btn.dataset.bk}/notifications`);
+          showConfirmationModal(b, fresh.notifications);
+        } catch (err) {
+          Dharti.toast(err.message, "error");
+        }
+      });
+    });
     Dharti.openModal("confirm-modal");
   }
 
