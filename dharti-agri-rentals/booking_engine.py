@@ -1,8 +1,10 @@
 """Booking engine: atomic availability checks for machines, tractors, and operators."""
 
+import calendar
 from datetime import date, datetime, timedelta
 import math
-import uuid
+
+from database import SERVICE_TYPES_BY_CODE, VILLAGES_BY_ID, get_schedule_config
 
 
 WORK_START_HOUR = 6   # 06:00
@@ -69,14 +71,12 @@ def _active_bookings_overlapping_date(conn, target_date: str, end_date: str | No
     ed = end_date or target_date
     params = [ed, target_date]
     sql = """
-        SELECT b.*, st.code AS service_code, st.name_en AS service_name_en,
+        SELECT b.*,
                m.unit_code AS machine_code, m.category AS machine_category,
-               v.name AS village_name, op.name AS operator_name,
+               op.name AS operator_name,
                tr.unit_code AS coupled_tractor_code
         FROM bookings b
-        JOIN service_types st ON st.id = b.service_type_id
         JOIN machines m ON m.id = b.machine_id
-        JOIN villages v ON v.id = b.village_id
         LEFT JOIN operators op ON op.id = b.operator_id
         LEFT JOIN machines tr ON tr.id = b.coupled_tractor_id
         WHERE b.status != 'cancelled'
@@ -86,7 +86,16 @@ def _active_bookings_overlapping_date(conn, target_date: str, end_date: str | No
     if exclude_booking_id is not None:
         sql += " AND b.id != ?"
         params.append(exclude_booking_id)
-    return conn.execute(sql, params).fetchall()
+    rows = conn.execute(sql, params).fetchall()
+    result = []
+    for r in rows:
+        d = dict(r)
+        svc = SERVICE_TYPES_BY_CODE.get(d["service_code"], {})
+        d["service_name_en"] = svc.get("name_en", d["service_code"])
+        d["billing_unit"] = svc.get("pricing_unit", "hour")
+        d["village_name"] = VILLAGES_BY_ID.get(d["village_id"], {}).get("name", "")
+        result.append(d)
+    return result
 
 
 def is_machine_free(bookings, machine_id: int, target_date: str, end_date: str, start_min: int, end_min: int) -> bool:
@@ -133,112 +142,79 @@ def operator_has_skill(op_row, service_code: str) -> bool:
     return False
 
 
-def get_day_availability_board(conn, target_date: str, service_code: str | None = None) -> dict:
-    """Return full machine & operator schedule for a given date without exposing private phone numbers."""
-    bookings = _active_bookings_overlapping_date(conn, target_date, target_date)
-    machines = conn.execute("SELECT * FROM machines WHERE status != 'retired' ORDER BY category, unit_code").fetchall()
-    operators = conn.execute("SELECT * FROM operators WHERE status != 'inactive' ORDER BY code").fetchall()
+def check_date_schedule(cfg: dict, target_date: str) -> tuple[bool, str]:
+    """Return (is_open, reason) for a given YYYY-MM-DD date."""
+    for bd in cfg.get("blocked_dates", []):
+        if isinstance(bd, dict) and bd.get("date") == target_date:
+            reason = bd.get("reason") or "Blocked by admin"
+            return False, f"Bookings are closed on {target_date} ({reason})."
+        if bd == target_date:
+            return False, f"Bookings are closed on {target_date}."
+    try:
+        wd = str(datetime.strptime(target_date, "%Y-%m-%d").weekday())
+        if not cfg.get("working_days", {}).get(wd, True):
+            day_names = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
+            return False, f"Business is closed on {day_names[int(wd)]}s. Please choose another working day."
+    except ValueError:
+        pass
+    return True, ""
 
-    allowed_board_categories = ("tractor", "seed_drill", "combine_harvester", "battery_sprayer", "water_pump")
-    machine_rows = []
-    for m in machines:
-        cat = m["category"]
-        if cat not in allowed_board_categories:
+
+def get_machine_month_calendar(conn, machine_id: int, month_str: str) -> dict:
+    """Return day-by-day availability for a machine (and its category) in YYYY-MM."""
+    m = conn.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
+    if not m:
+        return {"error": "Machine not found."}
+    m = dict(m)
+    try:
+        yr, mo = map(int, month_str.split("-"))
+        _, num_days = calendar.monthrange(yr, mo)
+    except Exception:
+        today = date.today()
+        yr, mo = today.year, today.month
+        _, num_days = calendar.monthrange(yr, mo)
+        month_str = f"{yr:04d}-{mo:02d}"
+
+    cfg = get_schedule_config(conn)
+    cat_units = conn.execute("SELECT id, status FROM machines WHERE category = ? AND status = 'active'", (m["category"],)).fetchall()
+    first_day = f"{yr:04d}-{mo:02d}-01"
+    last_day = f"{yr:04d}-{mo:02d}-{num_days:02d}"
+    bookings = _active_bookings_overlapping_date(conn, first_day, last_day)
+    wh = cfg.get("working_hours", {"start": "06:00", "end": "20:00"})
+    wh_s, wh_e = time_to_minutes(wh.get("start", "06:00")), time_to_minutes(wh.get("end", "20:00"))
+
+    days = []
+    for d_num in range(1, num_days + 1):
+        d_iso = f"{yr:04d}-{mo:02d}-{d_num:02d}"
+        is_open, closed_reason = check_date_schedule(cfg, d_iso)
+        if not is_open:
+            days.append({"date": d_iso, "day": d_num, "available": False, "free_units": 0, "total_units": len(cat_units), "reason": closed_reason})
             continue
-        if service_code:
-            if service_code == "tractor_rotavator" and cat != "tractor":
-                continue
-            elif service_code == "seed_drill" and cat not in ("seed_drill", "tractor"):
-                continue
-            elif service_code == "combine_harvester" and cat != "combine_harvester":
-                continue
-            elif service_code == "small_tools" and cat not in ("battery_sprayer", "water_pump"):
-                continue
+        if m["status"] != "active":
+            days.append({"date": d_iso, "day": d_num, "available": False, "free_units": 0, "total_units": len(cat_units), "reason": "Under maintenance"})
+            continue
 
-        booked_slots = []
-        for b in bookings:
-            is_coupled = (b["coupled_tractor_id"] == m["id"] and b["machine_id"] != m["id"])
-            if b["machine_id"] == m["id"] or is_coupled:
-                booked_slots.append({
-                    "booking_code": b["booking_code"],
-                    "start_time": b["start_time"],
-                    "end_time": b["end_time"],
-                    "booking_date": b["booking_date"],
-                    "end_date": b["end_date"],
-                    "village_name": b["village_name"],
-                    "service_name_en": b["service_name_en"],
-                    "status": b["status"],
-                    "is_coupled_use": is_coupled,
-                    "note": f"Pulling {b['machine_code']}" if is_coupled else b["service_name_en"],
-                })
+        day_bookings = [b for b in bookings if b["booking_date"] <= d_iso <= b["end_date"]]
+        free_units = 0
+        for u in cat_units:
+            u_busy = [b for b in day_bookings if b["machine_id"] == u["id"] or b["coupled_tractor_id"] == u["id"]]
+            if not u_busy:
+                free_units += 1
+            elif all(b["billing_unit"] != "day" for b in u_busy):
+                # Free if at least a 1-hour gap exists in working hours
+                if any(is_machine_free(u_busy, u["id"], d_iso, d_iso, t, t + 60) for t in range(wh_s, wh_e, 60)):
+                    free_units += 1
 
-        hour_states = []
-        for h in SLOT_HOURS:
-            hs = h * 60
-            he = (h + 1) * 60
-            state = "free"
-            label = "Available"
-            if m["status"] == "maintenance":
-                state = "maintenance"
-                label = "Maintenance"
-            else:
-                for sl in booked_slots:
-                    if sl["end_date"] > target_date or sl["booking_date"] < target_date:
-                        state = "booked"
-                        label = f"Booked ({sl['village_name']})"
-                        break
-                    bs = time_to_minutes(sl["start_time"])
-                    be = time_to_minutes(sl["end_time"])
-                    if intervals_overlap(hs, he, bs, be):
-                        state = "booked"
-                        label = f"Booked {sl['start_time']}–{sl['end_time']} ({sl['village_name']})"
-                        if sl["is_coupled_use"]:
-                            label = f"Busy: {sl['note']} ({sl['start_time']}–{sl['end_time']})"
-                        break
-            hour_states.append({"hour": h, "time": f"{h:02d}:00", "state": state, "label": label})
+        this_busy = [b for b in day_bookings if b["machine_id"] == m["id"] or b["coupled_tractor_id"] == m["id"]]
+        this_free = (not this_busy) or (
+            all(b["billing_unit"] != "day" for b in this_busy)
+            and any(is_machine_free(this_busy, m["id"], d_iso, d_iso, t, t + 60) for t in range(wh_s, wh_e, 60))
+        )
+        avail = this_free and free_units > 0
+        reason = "Available" if avail else ("No machine available" if free_units == 0 else f"{m['unit_code']} is booked ({free_units} other unit(s) free)")
+        days.append({"date": d_iso, "day": d_num, "available": avail, "free_units": free_units, "total_units": len(cat_units), "reason": reason})
 
-        machine_rows.append({
-            "id": m["id"],
-            "unit_code": m["unit_code"],
-            "name": m["name"],
-            "category": cat,
-            "brand_model": m["brand_model"],
-            "deposit_amount": m["deposit_amount"],
-            "status": m["status"],
-            "booked_slots": booked_slots,
-            "hours": hour_states,
-        })
-
-    # Hourly operator availability summary
-    hourly_operators = []
-    active_ops = [op for op in operators if op["status"] == "active"]
-    for h in SLOT_HOURS:
-        hs = h * 60
-        he = (h + 1) * 60
-        free_count = 0
-        busy_names = []
-        for op in active_ops:
-            if is_operator_free(bookings, op, hs, he):
-                free_count += 1
-            else:
-                busy_names.append(op["code"])
-        hourly_operators.append({
-            "hour": h,
-            "time": f"{h:02d}:00",
-            "free": free_count,
-            "total": len(active_ops),
-            "busy_codes": busy_names,
-        })
-
-    return {
-        "date": target_date,
-        "work_start_hour": WORK_START_HOUR,
-        "work_end_hour": WORK_END_HOUR,
-        "hours": [f"{h:02d}:00" for h in SLOT_HOURS],
-        "machines": machine_rows,
-        "operators_summary": hourly_operators,
-        "total_active_operators": len(active_ops),
-    }
+    return {"month": month_str, "machine": m, "days": days}
 
 
 def check_slot_options(
@@ -255,23 +231,72 @@ def check_slot_options(
     exclude_booking_id: int | None = None,
 ) -> dict:
     """Evaluate exact availability of machine, coupled tractor, and operator for a booking request."""
+    cfg = get_schedule_config(conn)
     unit = service_row["pricing_unit"]
     service_code = service_row["code"]
     duration_hours = estimate_duration_hours(service_row, quantity, requested_hours)
 
+    is_open, closed_reason = check_date_schedule(cfg, booking_date)
+    if not is_open:
+        return {
+            "available": False,
+            "reason": closed_reason,
+            "end_date": booking_date,
+            "start_time": start_time or "07:00",
+            "end_time": start_time or "07:00",
+            "duration_hours": duration_hours,
+            "free_machines": [],
+            "free_tractors": [],
+            "free_operators": [],
+            "pricing": {
+                "billing_unit": unit,
+                "quantity": float(quantity),
+                "rate": float(service_row["rate"]),
+                "subtotal": round(float(service_row["rate"]) * float(quantity), 2),
+                "deposit_amount": float(service_row["deposit_amount"] or 0),
+                "total_amount": round(float(service_row["rate"]) * float(quantity) + float(service_row["deposit_amount"] or 0), 2),
+            },
+        }
+
+    wh = cfg.get("working_hours", {"start": "06:00", "end": "20:00"})
+    wh_start_min = time_to_minutes(wh.get("start", "06:00"))
+    wh_end_min = time_to_minutes(wh.get("end", "20:00"))
+
     if unit == "day":
         end_date = compute_end_date(booking_date, quantity)
-        eff_start = "06:00"
-        eff_end = "20:00"
+        eff_start = wh.get("start", "06:00")
+        eff_end = wh.get("end", "20:00")
     else:
         end_date = booking_date
         eff_start = start_time or "07:00"
-        start_min_check = time_to_minutes(eff_start)
-        end_min_check = start_min_check + int(round(duration_hours * 60))
-        if start_min_check < WORK_START_HOUR * 60 or end_min_check > WORK_END_HOUR * 60:
+        slots = cfg.get("time_slots", [])
+        slot_entry = next((s for s in slots if s.get("time") == eff_start), None)
+        if slots and slot_entry is not None and not slot_entry.get("enabled", True):
             return {
                 "available": False,
-                "reason": f"Bookings must fall within operating hours ({WORK_START_HOUR:02d}:00 to {WORK_END_HOUR:02d}:00).",
+                "reason": f"Time slot {eff_start} is disabled by admin. Please choose another time slot.",
+                "end_date": end_date,
+                "start_time": eff_start,
+                "end_time": eff_start,
+                "duration_hours": duration_hours,
+                "free_machines": [],
+                "free_tractors": [],
+                "free_operators": [],
+                "pricing": {
+                    "billing_unit": unit,
+                    "quantity": float(quantity),
+                    "rate": float(service_row["rate"]),
+                    "subtotal": round(float(service_row["rate"]) * float(quantity), 2),
+                    "deposit_amount": 0.0,
+                    "total_amount": round(float(service_row["rate"]) * float(quantity), 2),
+                },
+            }
+        start_min_check = time_to_minutes(eff_start)
+        end_min_check = start_min_check + int(round(duration_hours * 60))
+        if start_min_check < wh_start_min or end_min_check > wh_end_min:
+            return {
+                "available": False,
+                "reason": f"Bookings must fall within working hours ({wh.get('start', '06:00')} to {wh.get('end', '20:00')}).",
                 "end_date": end_date,
                 "start_time": eff_start,
                 "end_time": minutes_to_time(min(end_min_check, 23 * 60 + 59)),
@@ -279,6 +304,14 @@ def check_slot_options(
                 "free_machines": [],
                 "free_tractors": [],
                 "free_operators": [],
+                "pricing": {
+                    "billing_unit": unit,
+                    "quantity": float(quantity),
+                    "rate": float(service_row["rate"]),
+                    "subtotal": round(float(service_row["rate"]) * float(quantity), 2),
+                    "deposit_amount": 0.0,
+                    "total_amount": round(float(service_row["rate"]) * float(quantity), 2),
+                },
             }
         eff_end = minutes_to_time(end_min_check)
 

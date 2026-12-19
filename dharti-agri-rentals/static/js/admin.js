@@ -8,6 +8,9 @@
     machines: [],
     operators: [],
     bookingsById: {},
+    page: 1,
+    perPage: 25,
+    schedule: null,
   };
 
   async function refreshAll() {
@@ -18,12 +21,16 @@
       loadExpenses(),
       loadFarmers(),
       loadVillages(),
+      loadSchedule(),
       loadSms(),
     ]);
   }
 
-  async function loadBookings() {
+  async function loadBookings(pageArg) {
+    if (typeof pageArg === "number") state.page = pageArg;
     const params = new URLSearchParams();
+    params.set("page", state.page);
+    params.set("per_page", state.perPage);
     const q = document.getElementById("f-q").value.trim();
     const d = document.getElementById("f-date").value;
     const s = document.getElementById("f-status").value;
@@ -35,10 +42,17 @@
 
     const data = await Dharti.api(`/api/bookings?${params.toString()}`);
     const wrap = document.getElementById("adm-bookings-wrap");
-    if (!q && !d && !s && !p && state.meta) {
+    const pager = document.getElementById("adm-bookings-pager");
+    if (!q && !d && !s && !p && state.meta && state.page === 1) {
       const todayCount = data.bookings.filter((b) => b.booking_date === state.meta.today && b.status !== "cancelled").length;
       document.getElementById("ak-today").textContent = todayCount;
     }
+
+    pager.innerHTML = `<span class="field-hint">Showing page ${data.page} of ${data.total_pages} (${data.total} total)</span>
+      <div class="flex gap-1">
+        <button type="button" class="btn btn-outline btn-sm" ${data.page <= 1 ? "disabled" : ""} onclick="goBookingPage(${data.page - 1})">Prev</button>
+        <button type="button" class="btn btn-outline btn-sm" ${data.page >= data.total_pages ? "disabled" : ""} onclick="goBookingPage(${data.page + 1})">Next</button>
+      </div>`;
 
     if (!data.bookings.length) {
       wrap.innerHTML = `<div class="empty-state">No bookings match your filters.</div>`;
@@ -88,12 +102,16 @@
     Dharti.openModal("adm-pay-modal");
   };
 
+  window.goBookingPage = (p) => loadBookings(p);
+
   window.openEditBooking = function (bookingId) {
     const b = state.bookingsById[bookingId];
     if (!b) return;
     document.getElementById("ae-id").value = b.id;
     document.getElementById("ae-info").textContent = `${b.booking_code} • ${b.service_name_en} (${b.unit_code}) on ${Dharti.fmtDate(b.booking_date)} ${b.start_time}–${b.end_time}`;
     document.getElementById("ae-status").value = b.status;
+    document.getElementById("ae-date").value = b.booking_date;
+    document.getElementById("ae-start").value = b.start_time;
     document.getElementById("ae-qty").value = b.quantity;
     document.getElementById("ae-notes").value = b.field_notes || "";
     const opSel = document.getElementById("ae-operator");
@@ -114,9 +132,10 @@
     ).join("");
 
     document.getElementById("adm-fleet-wrap").innerHTML = `<table>
-      <thead><tr><th>Code</th><th>Machine / Tool</th><th>Category</th><th>Model</th><th class="num">Deposit</th><th class="num">Jobs Today</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>UID</th><th>Code</th><th>Machine / Tool</th><th>Category</th><th>Model</th><th class="num">Deposit</th><th class="num">Jobs Today</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
         ${data.machines.map((m) => `<tr>
+          <td>#${m.uid || m.id}</td>
           <td><strong>${Dharti.esc(m.unit_code)}</strong></td>
           <td>${Dharti.esc(m.name)}<br><span class="field-hint">${Dharti.esc(m.notes || "")}</span></td>
           <td>${Dharti.esc(Dharti.categoryLabel(m.category))}</td>
@@ -166,9 +185,12 @@
             : `<span class="badge badge-green">Completely Free</span>`}</td>
           <td>${Dharti.statusBadge(op.status)}</td>
           <td>
-            <button class="btn btn-outline btn-sm" onclick="toggleOpStatus(${op.id}, '${op.status === "active" ? "on_leave" : "active"}')">
-              ${op.status === "active" ? "Set Leave" : "Set Active"}
-            </button>
+            <div class="flex gap-1">
+              <button class="btn btn-outline btn-sm" onclick="toggleOpStatus(${op.id}, '${op.status === "active" ? "on_leave" : "active"}')">
+                ${op.status === "active" ? "Set Leave" : "Set Active"}
+              </button>
+              <button class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="deleteOperator(${op.id})">Remove</button>
+            </div>
           </td>
         </tr>`).join("")}
       </tbody>
@@ -185,6 +207,17 @@
     }
   };
 
+  window.deleteOperator = async function (id) {
+    if (!confirm("Remove or deactivate this operator?")) return;
+    try {
+      const res = await Dharti.api(`/api/operators/${id}`, { method: "DELETE" });
+      Dharti.toast(res.deactivated ? "Operator deactivated (linked to past jobs)." : "Operator removed.", "success");
+      await loadOperators();
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  };
+
   async function loadExpenses() {
     const data = await Dharti.api("/api/expenses");
     const wrap = document.getElementById("adm-expenses-wrap");
@@ -192,8 +225,6 @@
       wrap.innerHTML = `<div class="empty-state">No running costs recorded yet.</div>`;
       return;
     }
-    state.bookingsById = {};
-    data.bookings.forEach((b) => { state.bookingsById[b.id] = b; });
     wrap.innerHTML = `<table>
       <thead><tr><th>Date</th><th>Machine</th><th>Category</th><th>Description</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>
@@ -294,11 +325,115 @@
     `).join("");
   }
 
+  const DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+
+  async function loadSchedule() {
+    const sch = await Dharti.api("/api/schedule");
+    state.schedule = sch;
+    document.getElementById("sch-days-list").innerHTML = DAY_NAMES.map((name, idx) => {
+      const on = sch.working_days[String(idx)] !== false;
+      return `<div class="switch-row">
+        <strong>${name}</strong>
+        <label class="switch"><input type="checkbox" class="sch-day-chk" data-day="${idx}" ${on ? "checked" : ""}><span class="slider"></span></label>
+      </div>`;
+    }).join("");
+    document.getElementById("sch-open").value = sch.working_hours.start || "06:00";
+    document.getElementById("sch-close").value = sch.working_hours.end || "20:00";
+
+    document.getElementById("sch-slots-grid").innerHTML = (sch.time_slots || []).map((s, idx) => `
+      <div class="switch-row" style="gap:8px;">
+        <input type="time" class="sch-slot-time" data-idx="${idx}" value="${Dharti.esc(s.time)}" style="width:auto;padding:4px 6px;" />
+        <label class="switch"><input type="checkbox" class="sch-slot-chk" data-idx="${idx}" ${s.enabled ? "checked" : ""}><span class="slider"></span></label>
+      </div>
+    `).join("");
+
+    const bdList = sch.blocked_dates || [];
+    document.getElementById("sch-blocked-list").innerHTML = bdList.length
+      ? bdList.map((bd, idx) => `
+          <div class="switch-row" style="margin-bottom:6px;">
+            <span><strong>${Dharti.fmtDate(bd.date || bd)}</strong> — ${Dharti.esc(bd.reason || "Blocked")}</span>
+            <button type="button" class="btn btn-ghost btn-sm" style="color:var(--red);" onclick="unblockDate(${idx})">Unblock</button>
+          </div>
+        `).join("")
+      : `<div class="field-hint">No blocked dates.</div>`;
+  }
+
+  async function saveSchedulePayload(payload) {
+    try {
+      const res = await Dharti.api("/api/schedule", { method: "PUT", body: payload });
+      Dharti.toast(res.message || "Schedule updated.", "success");
+      await loadSchedule();
+    } catch (err) {
+      if (err.status === 409 && err.data && err.data.requires_confirm) {
+        if (confirm(err.data.warning)) {
+          const res = await Dharti.api("/api/schedule", { method: "PUT", body: { ...payload, confirm: true } });
+          Dharti.toast(res.message || "Schedule updated.", "success");
+          await loadSchedule();
+        }
+      } else {
+        Dharti.toast(err.message, "error");
+      }
+    }
+  }
+
+  window.unblockDate = async function (idx) {
+    const next = (state.schedule.blocked_dates || []).filter((_, i) => i !== idx);
+    await saveSchedulePayload({ blocked_dates: next });
+  };
+
   // Event bindings
-  document.getElementById("btn-filter-bookings").addEventListener("click", loadBookings);
+  document.getElementById("btn-save-schedule").addEventListener("click", async () => {
+    const working_days = {};
+    document.querySelectorAll(".sch-day-chk").forEach((el) => { working_days[el.dataset.day] = el.checked; });
+    const working_hours = {
+      start: document.getElementById("sch-open").value,
+      end: document.getElementById("sch-close").value,
+    };
+    await saveSchedulePayload({ working_days, working_hours });
+  });
+
+  document.getElementById("btn-save-slots").addEventListener("click", async () => {
+    const times = document.querySelectorAll(".sch-slot-time");
+    const chks = document.querySelectorAll(".sch-slot-chk");
+    const time_slots = Array.from(times).map((t, i) => ({ time: t.value, enabled: chks[i].checked }));
+    await saveSchedulePayload({ time_slots });
+  });
+
+  document.getElementById("block-date-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const d = document.getElementById("bd-date").value;
+    const reason = document.getElementById("bd-reason").value.trim() || "Blocked by admin";
+    const next = [...(state.schedule.blocked_dates || []).filter((x) => (x.date || x) !== d), { date: d, reason }];
+    await saveSchedulePayload({ blocked_dates: next });
+    document.getElementById("bd-reason").value = "";
+  });
+
+  document.getElementById("add-operator-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      await Dharti.api("/api/operators", {
+        method: "POST",
+        body: {
+          code: document.getElementById("no-code").value.trim(),
+          name: document.getElementById("no-name").value.trim(),
+          phone: document.getElementById("no-phone").value.trim(),
+          skills: document.getElementById("no-skills").value.trim(),
+          daily_wage: Number(document.getElementById("no-wage").value || 600),
+        },
+      });
+      Dharti.closeModal("add-operator-modal");
+      document.getElementById("add-operator-form").reset();
+      Dharti.toast("Operator added.", "success");
+      await loadOperators();
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("btn-filter-bookings").addEventListener("click", () => loadBookings(1));
   document.getElementById("btn-reset-bookings").addEventListener("click", () => {
     ["f-q", "f-date", "f-status", "f-pay"].forEach((id) => (document.getElementById(id).value = ""));
-    loadBookings();
+    loadBookings(1);
   });
   document.getElementById("op-date").addEventListener("change", loadOperators);
 
@@ -330,6 +465,8 @@
         method: "PATCH",
         body: {
           status: document.getElementById("ae-status").value,
+          booking_date: document.getElementById("ae-date").value,
+          start_time: document.getElementById("ae-start").value,
           operator_id: document.getElementById("ae-operator").value ? Number(document.getElementById("ae-operator").value) : null,
           quantity: Number(document.getElementById("ae-qty").value),
           field_notes: document.getElementById("ae-notes").value.trim(),
@@ -371,7 +508,6 @@
       await Dharti.api("/api/machines", {
         method: "POST",
         body: {
-          unit_code: document.getElementById("nm-code").value.trim(),
           category: document.getElementById("nm-cat").value,
           name: document.getElementById("nm-name").value.trim(),
           brand_model: document.getElementById("nm-model").value.trim(),

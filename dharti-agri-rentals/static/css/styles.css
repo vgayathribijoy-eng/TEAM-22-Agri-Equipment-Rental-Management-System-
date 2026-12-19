@@ -1356,3 +1356,12 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .card, .bill-sheet { box-shadow: none; border: 1px solid #ccc; }
   .tab-panel { display: block !important; }
 }
+
+/* Toggle switch for Working Days & Working Hours */
+.switch-row { display:flex; align-items:center; justify-content:space-between; padding:8px 12px; border:1px solid var(--border); border-radius:8px; background:var(--surface); }
+.switch { position:relative; display:inline-block; width:44px; height:24px; flex-shrink:0; }
+.switch input { opacity:0; width:0; height:0; }
+.slider { position:absolute; cursor:pointer; inset:0; background:#cbd5e1; border-radius:24px; transition:0.2s; }
+.slider:before { position:absolute; content:""; height:18px; width:18px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:0.2s; }
+.switch input:checked + .slider { background:var(--primary); }
+.switch input:checked + .slider:before { transform:translateX(20px); }

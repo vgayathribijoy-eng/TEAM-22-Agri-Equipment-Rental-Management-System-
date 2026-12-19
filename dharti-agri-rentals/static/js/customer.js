@@ -5,10 +5,13 @@
 
   const state = {
     meta: null,
+    user: null,
+    machinesMap: {},
     servicesMap: {},
     bookingsById: {},
     lastCheck: null,
     payingBooking: null,
+    calMonth: "",
   };
 
   const els = {
@@ -17,9 +20,6 @@
     village: document.getElementById("b-village"),
     crop: document.getElementById("b-crop"),
     acres: document.getElementById("b-acres"),
-    service: document.getElementById("b-service"),
-    toolCatGroup: document.getElementById("tool-cat-group"),
-    toolCat: document.getElementById("b-tool-cat"),
     date: document.getElementById("b-date"),
     startTimeGroup: document.getElementById("start-time-group"),
     startTime: document.getElementById("b-start-time"),
@@ -37,47 +37,63 @@
     errBox: document.getElementById("booking-error"),
     submitBtn: document.getElementById("b-submit-btn"),
     checkBody: document.getElementById("live-check-body"),
-    miniSchedule: document.getElementById("mini-schedule"),
   };
 
   function populateStartTimes() {
     els.startTime.innerHTML = "";
-    for (let h = 6; h <= 19; h++) {
-      for (const m of ["00", "30"]) {
-        const val = `${String(h).padStart(2, "0")}:${m}`;
-        const opt = document.createElement("option");
-        opt.value = val;
-        opt.textContent = val;
-        if (val === "08:00") opt.selected = true;
-        els.startTime.appendChild(opt);
-      }
+    const sch = state.meta && state.meta.schedule;
+    const wh = (sch && sch.working_hours) || { start: "06:00", end: "20:00" };
+    const slots = (sch && sch.time_slots) || [];
+    const enabled = slots.length
+      ? slots.filter((s) => s.enabled !== false && s.time >= wh.start && s.time < wh.end).map((s) => s.time)
+      : (() => {
+          const arr = [];
+          for (let h = 6; h <= 19; h++) for (const m of ["00", "30"]) arr.push(`${String(h).padStart(2, "0")}:${m}`);
+          return arr;
+        })();
+
+    if (!enabled.length) {
+      const opt = document.createElement("option");
+      opt.value = "";
+      opt.textContent = "No active slots";
+      els.startTime.appendChild(opt);
+      return;
     }
+    enabled.forEach((val) => {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = val;
+      if (val === "08:00") opt.selected = true;
+      els.startTime.appendChild(opt);
+    });
+  }
+
+  function currentMachine() {
+    return state.machinesMap[els.machine.value];
   }
 
   function currentService() {
-    return state.servicesMap[els.service.value];
+    const m = currentMachine();
+    return m ? state.servicesMap[m.service_code] : null;
   }
 
   function updateServiceFields() {
     const svc = currentService();
     if (!svc) return;
     if (svc.code === "small_tools") {
-      els.toolCatGroup.style.display = "flex";
       els.startTimeGroup.style.display = "none";
       els.qtyLabel.textContent = "Number of Days *";
       els.qty.step = "1";
       els.qty.min = "1";
       if (Number(els.qty.value) < 1) els.qty.value = "1";
-      els.qtyHint.textContent = "₹300 / day • Refundable security deposit added (returned on tool return)";
+      els.qtyHint.textContent = "₹300 / day • Refundable security deposit added";
     } else if (svc.pricing_unit === "hour") {
-      els.toolCatGroup.style.display = "none";
       els.startTimeGroup.style.display = "flex";
       els.qtyLabel.textContent = "Hours Needed *";
       els.qty.step = "0.5";
       els.qty.min = "0.5";
       els.qtyHint.textContent = `₹${svc.rate.toLocaleString("en-IN")} / hour (diesel + operator included)`;
     } else {
-      els.toolCatGroup.style.display = "none";
       els.startTimeGroup.style.display = "flex";
       els.qtyLabel.textContent = "Acres to Cover *";
       els.qty.step = "0.5";
@@ -99,8 +115,13 @@
   }
 
   async function runAvailabilityCheck() {
+    const m = currentMachine();
     const svc = currentService();
-    if (!svc || !els.date.value) return;
+    if (!m || !svc || !els.date.value) {
+      els.checkBody.innerHTML = `<div class="alert alert-error" style="margin:0;">No machine available.</div>`;
+      els.submitBtn.disabled = true;
+      return;
+    }
     const qty = Number(els.qty.value || 1);
     if (qty <= 0) return;
 
@@ -109,34 +130,63 @@
       booking_date: els.date.value,
       start_time: els.startTime.value || "08:00",
       quantity: qty,
-      tool_category: svc.code === "small_tools" ? els.toolCat.value : null,
-      machine_id: els.machine.value ? Number(els.machine.value) : null,
+      tool_category: svc.code === "small_tools" ? m.category : null,
+      machine_id: m.id,
     };
 
     try {
       const res = await Dharti.api("/api/availability/check", { method: "POST", body: payload });
       state.lastCheck = res;
       renderLiveCheck(res, svc);
-      updateMachineDropdown(res.free_machines || [], els.machine.value);
       updateUpiBox(res);
-      loadMiniSchedule();
     } catch (err) {
       els.checkBody.innerHTML = `<div class="alert alert-error" style="margin:0;">${Dharti.esc(err.message)}</div>`;
       els.submitBtn.disabled = true;
     }
   }
 
-  function updateMachineDropdown(freeList, keepId) {
-    const prev = String(keepId || "");
-    let html = `<option value="">Auto-assign first available (${freeList.length} free)</option>`;
-    freeList.forEach((m) => {
-      const sel = String(m.id) === prev ? "selected" : "";
-      html += `<option value="${m.id}" ${sel}>${Dharti.esc(m.unit_code)} — ${Dharti.esc(m.name)}</option>`;
-    });
-    if (prev && !freeList.some((m) => String(m.id) === prev)) {
-      html += `<option value="${prev}" selected>Selected unit (busy in this slot)</option>`;
+  async function renderCalendarMonth() {
+    const m = currentMachine();
+    if (!m) return;
+    if (!state.calMonth) state.calMonth = (els.date.value || state.meta.today).slice(0, 7);
+    document.getElementById("cal-title").textContent = `${m.unit_code} — ${m.name} Availability`;
+    document.getElementById("cal-month-label").textContent = state.calMonth;
+    const grid = document.getElementById("cal-grid");
+    grid.innerHTML = "Loading...";
+
+    try {
+      const data = await Dharti.api(`/api/calendar?machine_id=${m.id}&month=${encodeURIComponent(state.calMonth)}`);
+      const anyFree = data.days.some((d) => d.available);
+      document.getElementById("cal-status-note").textContent = anyFree
+        ? `Showing ${m.unit_code} availability (${data.days[0]?.total_units || 1} total units in category). Click a green date to select.`
+        : `No machine available in ${state.calMonth}. Please try next month.`;
+
+      grid.innerHTML = data.days.map((d) => {
+        const bg = d.available ? "var(--primary-soft)" : "#fee2e2";
+        const fg = d.available ? "var(--primary)" : "#991b1b";
+        const border = d.date === els.date.value ? "2px solid var(--primary)" : "1px solid var(--border)";
+        return `<button type="button" ${d.available ? "" : "disabled"} title="${Dharti.esc(d.reason)}"
+          onclick="selectCalDate('${d.date}')"
+          style="padding:8px 4px;border-radius:8px;background:${bg};color:${fg};border:${border};cursor:${d.available ? "pointer" : "not-allowed"};font-weight:700;font-size:0.85rem;">
+          ${d.day}<div style="font-size:0.65rem;font-weight:500;">${d.available ? `${d.free_units} free` : "Full"}</div>
+        </button>`;
+      }).join("");
+    } catch (err) {
+      grid.innerHTML = `<div class="alert alert-error">${Dharti.esc(err.message)}</div>`;
     }
-    els.machine.innerHTML = html;
+  }
+
+  window.selectCalDate = function (isoDate) {
+    els.date.value = isoDate;
+    Dharti.closeModal("calendar-modal");
+    scheduleCheck();
+  };
+
+  function shiftCalMonth(delta) {
+    const [y, m] = (state.calMonth || state.meta.today.slice(0, 7)).split("-").map(Number);
+    const dt = new Date(y, m - 1 + delta, 1);
+    state.calMonth = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`;
+    renderCalendarMonth();
   }
 
   function updateUpiBox(res) {
@@ -195,36 +245,12 @@
     els.checkBody.innerHTML = statusHtml + priceHtml;
   }
 
-  async function loadMiniSchedule() {
-    const svc = currentService();
-    if (!svc || !els.date.value) return;
-    try {
-      const board = await Dharti.api(`/api/availability?date=${encodeURIComponent(els.date.value)}&service_code=${encodeURIComponent(svc.code)}`);
-      const bookedItems = [];
-      board.machines.forEach((m) => {
-        m.booked_slots.forEach((s) => {
-          bookedItems.push({ unit: m.unit_code, start: s.start_time, end: s.end_time, village: s.village_name, note: s.note });
-        });
-      });
-      if (!bookedItems.length) {
-        els.miniSchedule.innerHTML = `<span class="badge badge-green">All ${board.machines.length} units completely free on ${Dharti.fmtDate(board.date)}</span>`;
-      } else {
-        els.miniSchedule.innerHTML = bookedItems.map((b) => `
-          <div style="display:flex;justify-content:space-between;padding:6px 0;border-bottom:1px solid var(--border);gap:8px;">
-            <span><strong>${Dharti.esc(b.unit)}</strong> <span class="badge badge-red">Booked</span></span>
-            <span>${b.start}–${b.end} (${Dharti.esc(b.village)})</span>
-          </div>
-        `).join("");
-      }
-    } catch {
-      els.miniSchedule.textContent = "Could not load mini schedule.";
-    }
-  }
-
   async function submitBooking(e) {
     e.preventDefault();
     els.errBox.style.display = "none";
+    const m = currentMachine();
     const svc = currentService();
+    if (!m || !svc) return;
     const payMethod = getSelectedPayMethod();
     els.submitBtn.disabled = true;
     els.submitBtn.textContent = "Confirming & sending Hindi SMS...";
@@ -239,11 +265,11 @@
           crop: els.crop.value,
           land_acres: Number(els.acres.value),
           service_code: svc.code,
-          tool_category: svc.code === "small_tools" ? els.toolCat.value : null,
+          tool_category: svc.code === "small_tools" ? m.category : null,
           booking_date: els.date.value,
           start_time: els.startTime.value || "08:00",
           quantity: Number(els.qty.value),
-          machine_id: els.machine.value ? Number(els.machine.value) : null,
+          machine_id: m.id,
           field_notes: els.notes.value.trim(),
           payment_method: payMethod,
           pay_now: payMethod === "UPI" && els.payNow.checked,
@@ -481,52 +507,59 @@
   }
 
   async function init() {
-    populateStartTimes();
-    const meta = await Dharti.api("/api/meta");
+    const [meRes, meta] = await Promise.all([Dharti.api("/api/auth/me"), Dharti.api("/api/meta")]);
+    const user = meRes.user;
+    if (!user) { location.href = "/login"; return; }
+    window.CURRENT_USER = user;
+    state.user = user;
     state.meta = meta;
 
-    // Populate 40 villages
+    document.getElementById("cust-welcome").innerHTML = `Welcome, <strong>${Dharti.esc(user.name)}</strong> (${Dharti.esc(user.phone)}${user.village_name ? ` • ${Dharti.esc(user.village_name)}` : ""})`;
+    document.getElementById("btn-print-bill").href = `/bill/${user.id}`;
+    els.name.value = user.name || "";
+    els.phone.value = user.phone || "";
+    els.email.value = user.email || "";
+
+    populateStartTimes();
+    meta.services.forEach((s) => { state.servicesMap[s.code] = s; });
+
     els.village.innerHTML = meta.villages.map((v) => {
-      const sel = window.CURRENT_USER.village_id === v.id ? "selected" : "";
+      const sel = user.village_id === v.id ? "selected" : "";
       return `<option value="${v.id}" ${sel}>${Dharti.esc(v.name)} (${Dharti.esc(v.tehsil)})</option>`;
     }).join("");
 
-    // Populate services
-    els.service.innerHTML = meta.services.map((s) => {
-      state.servicesMap[s.code] = s;
-      return `<option value="${s.code}">${Dharti.esc(s.name_en)} — ${Dharti.inr(s.rate)} / ${s.pricing_unit} (${Dharti.esc(s.name_hi)})</option>`;
-    }).join("");
+    if (!meta.machines.length) {
+      els.machine.innerHTML = `<option value="">No machines available</option>`;
+    } else {
+      els.machine.innerHTML = meta.machines.map((m) => {
+        state.machinesMap[String(m.id)] = m;
+        return `<option value="${m.id}">${Dharti.esc(m.unit_code)} — ${Dharti.esc(m.name)} (${Dharti.inr(m.rate)}/${m.pricing_unit})</option>`;
+      }).join("");
+    }
 
     els.date.value = meta.today;
-
-    // Pre-fill from query params (e.g., clicking a free slot on /availability)
-    const qp = new URLSearchParams(window.location.search);
-    if (qp.get("service") && state.servicesMap[qp.get("service")]) els.service.value = qp.get("service");
-    if (qp.get("date")) els.date.value = qp.get("date");
-    if (qp.get("time")) {
-      const exists = Array.from(els.startTime.options).some((o) => o.value === qp.get("time"));
-      if (exists) els.startTime.value = qp.get("time");
-    }
-    if (qp.get("tool_category")) els.toolCat.value = qp.get("tool_category");
-
+    state.calMonth = meta.today.slice(0, 7);
     updateServiceFields();
-    if (qp.get("machine_id")) {
-      // keep preferred id across first check
-      els.machine.innerHTML = `<option value="${qp.get("machine_id")}" selected>Selected unit</option>`;
-    }
 
-    // Wire events
-    els.service.addEventListener("change", () => {
-      els.machine.value = "";
+    els.machine.addEventListener("change", () => {
       updateServiceFields();
       scheduleCheck();
+      Dharti.openModal("calendar-modal");
+      renderCalendarMonth();
     });
+    document.getElementById("btn-open-cal").addEventListener("click", () => {
+      Dharti.openModal("calendar-modal");
+      renderCalendarMonth();
+    });
+    document.getElementById("cal-prev").addEventListener("click", () => shiftCalMonth(-1));
+    document.getElementById("cal-next").addEventListener("click", () => shiftCalMonth(1));
+
     els.acres.addEventListener("input", () => {
       const svc = currentService();
       if (svc && svc.pricing_unit === "acre") els.qty.value = els.acres.value;
       scheduleCheck();
     });
-    [els.date, els.startTime, els.qty, els.toolCat, els.machine].forEach((el) => {
+    [els.date, els.startTime, els.qty].forEach((el) => {
       el.addEventListener("change", scheduleCheck);
       el.addEventListener("input", scheduleCheck);
     });

@@ -28,13 +28,29 @@ from booking_engine import (
     check_slot_options,
     determine_season,
     generate_booking_code,
-    get_day_availability_board,
+    get_machine_month_calendar,
+    minutes_to_time,
     time_to_minutes,
 )
-from database import get_connection
+from database import (
+    CATEGORY_SERVICE_CODE,
+    SERVICE_TYPES,
+    SERVICE_TYPES_BY_CODE,
+    VILLAGES,
+    VILLAGES_BY_ID,
+    get_connection,
+    get_schedule_config,
+    next_machine_ids,
+    save_schedule_config,
+)
 from seed_data import seed_database
 from sms_service import (
     build_booking_confirmation_hindi,
+<<<<<<< HEAD
+=======
+    build_booking_update_hindi,
+    build_payment_receipt_email,
+>>>>>>> 4133cb0 (feat: change in the ui and features)
     build_payment_receipt_hindi,
     build_payment_reminder_hindi,
     dispatch_hindi_sms,
@@ -84,15 +100,23 @@ def current_user():
         return None
     row = get_db().execute(
         """
+<<<<<<< HEAD
         SELECT u.id, u.username, u.phone, u.name, u.role, u.village_id,
                v.name AS village_name, u.created_at
+=======
+        SELECT u.id, u.username, u.phone, u.email, u.name, u.role, u.village_id,
+               u.created_at
+>>>>>>> 4133cb0 (feat: change in the ui and features)
         FROM users u
-        LEFT JOIN villages v ON v.id = u.village_id
         WHERE u.id = ?
         """,
         (uid,),
     ).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    d = dict(row)
+    d["village_name"] = VILLAGES_BY_ID.get(d["village_id"], {}).get("name", "")
+    return d
 
 
 def normalize_phone(raw: str) -> str:
@@ -134,19 +158,71 @@ def roles_required(*roles):
     return decorator
 
 
+def _enrich_booking(conn, d: dict, *, include_reminders: bool = False) -> dict:
+    """Attach catalog metadata and payment/notification aggregates to a booking row."""
+    svc = SERVICE_TYPES_BY_CODE.get(d["service_code"], {})
+    vil = VILLAGES_BY_ID.get(d["village_id"], {})
+    unit = svc.get("pricing_unit", "hour")
+    qty = float(d.get("quantity") or 0)
+
+    d["village_name"] = vil.get("name", "")
+    d["village_tehsil"] = vil.get("tehsil", "")
+    d["service_name_en"] = svc.get("name_en", d["service_code"])
+    d["service_name_hi"] = svc.get("name_hi", d["service_code"])
+    d["pricing_unit"] = unit
+    d["billing_unit"] = unit
+    d["rate"] = float(svc.get("rate", 0))
+    d["season"] = determine_season(d["booking_date"])
+    d["subtotal"] = round(max(0.0, float(d["total_amount"]) - float(d.get("deposit_amount") or 0)), 2)
+
+    if unit == "day":
+        d["duration_hours"] = round(qty * (WORK_END_HOUR - WORK_START_HOUR), 1)
+    else:
+        d["duration_hours"] = round(
+            max(0.0, (time_to_minutes(d["end_time"]) - time_to_minutes(d["start_time"])) / 60.0),
+            2,
+        )
+    d["hours_logged"] = qty if unit == "hour" else (d["duration_hours"] if unit == "acre" else 0.0)
+    d["acres_logged"] = qty if unit == "acre" else float(d.get("land_acres") or 0)
+    d["days_logged"] = qty if unit == "day" else 0.0
+
+    pay_row = conn.execute(
+        """
+        SELECT COALESCE(SUM(amount), 0) AS paid,
+               MAX(CASE WHEN method = 'UPI' AND reference != '' THEN reference ELSE '' END) AS upi_ref
+        FROM payments WHERE booking_id = ?
+        """,
+        (d["id"],),
+    ).fetchone()
+    paid = round(float(pay_row["paid"] or 0), 2)
+    total = float(d["total_amount"])
+    d["paid_amount"] = paid
+    d["upi_ref"] = pay_row["upi_ref"] or ""
+    d["due_amount"] = round(max(0.0, total - paid), 2)
+    d["payment_status"] = "paid" if paid >= total - 0.01 else ("partial" if paid > 0 else "unpaid")
+
+    if include_reminders:
+        rem_row = conn.execute(
+            """
+            SELECT COUNT(*) AS cnt, MAX(created_at) AS last_at
+            FROM notifications
+            WHERE booking_id = ? AND channel = 'SMS' AND message_type = 'payment_reminder'
+            """,
+            (d["id"],),
+        ).fetchone()
+        d["reminder_count"] = int(rem_row["cnt"] or 0)
+        d["last_reminder_at"] = rem_row["last_at"]
+    return d
+
+
 def fetch_full_booking(conn, booking_id: int) -> dict | None:
     row = conn.execute(
         """
         SELECT b.*,
-               v.name AS village_name, v.tehsil AS village_tehsil,
-               st.code AS service_code, st.name_en AS service_name_en,
-               st.name_hi AS service_name_hi, st.pricing_unit,
                m.unit_code, m.name AS machine_name, m.category AS machine_category,
                tr.unit_code AS coupled_tractor_code, tr.name AS coupled_tractor_name,
                op.code AS operator_code, op.name AS operator_name, op.phone AS operator_phone
         FROM bookings b
-        JOIN villages v ON v.id = b.village_id
-        JOIN service_types st ON st.id = b.service_type_id
         JOIN machines m ON m.id = b.machine_id
         LEFT JOIN machines tr ON tr.id = b.coupled_tractor_id
         LEFT JOIN operators op ON op.id = b.operator_id
@@ -156,9 +232,7 @@ def fetch_full_booking(conn, booking_id: int) -> dict | None:
     ).fetchone()
     if not row:
         return None
-    d = dict(row)
-    d["due_amount"] = round(max(0.0, float(d["total_amount"]) - float(d["paid_amount"])), 2)
-    return d
+    return _enrich_booking(conn, dict(row), include_reminders=True)
 
 
 def make_upi_link(amount: float, note: str) -> str:
@@ -225,11 +299,6 @@ def login_page():
     return render_template("login.html", user=user)
 
 
-@app.route("/availability")
-def availability_page():
-    return render_template("availability.html", user=current_user())
-
-
 @app.route("/customer")
 @roles_required("customer", "admin")
 def customer_page():
@@ -278,8 +347,7 @@ def api_register():
         return jsonify({"error": "Please select your village."}), 400
 
     db = get_db()
-    village = db.execute("SELECT id, name FROM villages WHERE id = ?", (village_id,)).fetchone()
-    if not village:
+    if int(village_id) not in VILLAGES_BY_ID:
         return jsonify({"error": "Selected village was not found."}), 400
 
     if db.execute("SELECT 1 FROM users WHERE phone = ?", (phone,)).fetchone():
@@ -345,8 +413,8 @@ def api_me():
 @app.get("/api/meta")
 def api_meta():
     db = get_db()
-    villages = [dict(r) for r in db.execute("SELECT * FROM villages ORDER BY name").fetchall()]
-    services = [dict(r) for r in db.execute("SELECT * FROM service_types ORDER BY is_primary DESC, id ASC").fetchall()]
+    villages = sorted(VILLAGES, key=lambda v: v["name"])
+    services = list(SERVICE_TYPES)
     fleet_counts = {
         r["category"]: r["cnt"]
         for r in db.execute(
@@ -355,31 +423,105 @@ def api_meta():
     }
     active_ops = db.execute("SELECT COUNT(*) AS cnt FROM operators WHERE status = 'active'").fetchone()["cnt"]
     total_ops = db.execute("SELECT COUNT(*) AS cnt FROM operators").fetchone()["cnt"]
+    machines_rows = db.execute(
+        "SELECT id, uid, unit_code, name, category, brand_model, deposit_amount, status FROM machines WHERE status = 'active' ORDER BY category, unit_code"
+    ).fetchall()
+    machines_list = []
+    for m in machines_rows:
+        md = dict(m)
+        sc = CATEGORY_SERVICE_CODE.get(md["category"], "tractor_rotavator")
+        svc = SERVICE_TYPES_BY_CODE.get(sc, {})
+        md["service_code"] = sc
+        md["rate"] = svc.get("rate", 0)
+        md["pricing_unit"] = svc.get("pricing_unit", "hour")
+        md["deposit"] = md["deposit_amount"] if md["category"] in ("battery_sprayer", "water_pump") and md["deposit_amount"] else svc.get("deposit_amount", 0)
+        machines_list.append(md)
+
     return jsonify({
         "villages": villages,
         "services": services,
+        "machines": machines_list,
         "fleet_counts": fleet_counts,
         "active_operators": active_ops,
         "total_operators": total_ops,
         "today": date.today().isoformat(),
         "current_season": determine_season(date.today().isoformat()),
         "work_hours": {"start": WORK_START_HOUR, "end": WORK_END_HOUR},
+        "schedule": get_schedule_config(db),
         "upi_id": DHARTI_UPI_ID,
         "upi_name": DHARTI_UPI_NAME,
         "sms_gateway": sms_gateway_mode(),
     })
 
 
-@app.get("/api/availability")
-def api_availability_board():
-    target_date = request.args.get("date") or date.today().isoformat()
+@app.get("/api/schedule")
+def api_get_schedule():
+    return jsonify(get_schedule_config(get_db()))
+
+
+@app.put("/api/schedule")
+@roles_required("admin")
+def api_update_schedule():
+    data = request.get_json(silent=True) or {}
+    db = get_db()
+    current = get_schedule_config(db)
+    new_days = data.get("working_days", current["working_days"])
+    new_hours = data.get("working_hours", current["working_hours"])
+    new_slots = data.get("time_slots", current["time_slots"])
+    new_blocked = data.get("blocked_dates", current["blocked_dates"])
+
+    # Validate working hours
     try:
-        datetime.strptime(target_date, "%Y-%m-%d")
-    except ValueError:
-        return jsonify({"error": "Invalid date format. Use YYYY-MM-DD."}), 400
-    service_code = request.args.get("service_code") or None
-    board = get_day_availability_board(get_db(), target_date, service_code)
-    return jsonify(board)
+        s_min = time_to_minutes(new_hours.get("start", "06:00"))
+        e_min = time_to_minutes(new_hours.get("end", "20:00"))
+        if s_min >= e_min:
+            return jsonify({"error": "Opening time must be earlier than closing time."}), 400
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    # Check if any active upcoming bookings are affected (never delete them!)
+    today_iso = date.today().isoformat()
+    upcoming = db.execute(
+        "SELECT id, booking_date, start_time FROM bookings WHERE status IN ('confirmed', 'in_progress') AND booking_date >= ?",
+        (today_iso,),
+    ).fetchall()
+    blocked_set = {(bd["date"] if isinstance(bd, dict) else bd) for bd in new_blocked}
+    disabled_slots = {s["time"] for s in new_slots if not s.get("enabled", True)}
+    affected = 0
+    for b in upcoming:
+        wd = str(datetime.strptime(b["booking_date"], "%Y-%m-%d").weekday())
+        if not new_days.get(wd, True) or b["booking_date"] in blocked_set or b["start_time"] in disabled_slots:
+            affected += 1
+
+    if affected > 0 and not data.get("confirm", False):
+        return jsonify({
+            "requires_confirm": True,
+            "affected_bookings_count": affected,
+            "warning": f"{affected} existing active booking(s) fall on disabled days, blocked dates, or disabled slots. Existing bookings will NOT be deleted. Confirm to apply.",
+        }), 409
+
+    save_schedule_config(db, "working_days", new_days)
+    save_schedule_config(db, "working_hours", new_hours)
+    save_schedule_config(db, "time_slots", new_slots)
+    save_schedule_config(db, "blocked_dates", new_blocked)
+    db.commit()
+    return jsonify({
+        "schedule": get_schedule_config(db),
+        "affected_bookings_count": affected,
+        "message": "Schedule settings saved." + (f" Note: {affected} existing booking(s) remain untouched." if affected else ""),
+    })
+
+
+@app.get("/api/calendar")
+def api_machine_calendar():
+    machine_id = request.args.get("machine_id", type=int)
+    if not machine_id:
+        return jsonify({"error": "machine_id is required."}), 400
+    month_str = request.args.get("month") or date.today().strftime("%Y-%m")
+    res = get_machine_month_calendar(get_db(), machine_id, month_str)
+    if "error" in res:
+        return jsonify(res), 404
+    return jsonify(res)
 
 
 @app.post("/api/availability/check")
@@ -401,7 +543,11 @@ def api_availability_check():
     pref_op = data.get("operator_id") or None
 
     db = get_db()
-    service = db.execute("SELECT * FROM service_types WHERE code = ?", (service_code,)).fetchone()
+    if pref_machine and not data.get("service_code"):
+        m_row = db.execute("SELECT category FROM machines WHERE id = ?", (int(pref_machine),)).fetchone()
+        if m_row:
+            service_code = CATEGORY_SERVICE_CODE.get(m_row["category"], service_code)
+    service = SERVICE_TYPES_BY_CODE.get(service_code)
     if not service:
         return jsonify({"error": "Unknown service type."}), 400
 
@@ -456,48 +602,54 @@ def api_list_bookings():
         if request.args.get("status"):
             clauses.append("b.status = ?")
             params.append(request.args["status"])
-        if request.args.get("payment_status"):
-            clauses.append("b.payment_status = ?")
-            params.append(request.args["payment_status"])
         if request.args.get("village_id"):
             clauses.append("b.village_id = ?")
             params.append(int(request.args["village_id"]))
         if request.args.get("service_code"):
-            clauses.append("st.code = ?")
+            clauses.append("b.service_code = ?")
             params.append(request.args["service_code"])
         if request.args.get("q"):
             like = f"%{request.args['q'].strip()}%"
-            clauses.append("(b.booking_code LIKE ? OR b.farmer_name LIKE ? OR b.farmer_phone LIKE ? OR v.name LIKE ?)")
-            params.extend([like, like, like, like])
+            clauses.append("(b.booking_code LIKE ? OR b.farmer_name LIKE ? OR b.farmer_phone LIKE ?)")
+            params.extend([like, like, like])
 
     where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
     rows = db.execute(
         f"""
         SELECT b.*,
-               v.name AS village_name,
-               st.code AS service_code, st.name_en AS service_name_en, st.name_hi AS service_name_hi,
                m.unit_code, m.name AS machine_name, m.category AS machine_category,
                tr.unit_code AS coupled_tractor_code,
                op.code AS operator_code, op.name AS operator_name, op.phone AS operator_phone
         FROM bookings b
-        JOIN villages v ON v.id = b.village_id
-        JOIN service_types st ON st.id = b.service_type_id
         JOIN machines m ON m.id = b.machine_id
         LEFT JOIN machines tr ON tr.id = b.coupled_tractor_id
         LEFT JOIN operators op ON op.id = b.operator_id
         {where_sql}
         ORDER BY b.booking_date DESC, b.start_time DESC, b.id DESC
-        LIMIT 250
         """,
         params,
     ).fetchall()
 
-    result = []
+    pay_filter = request.args.get("payment_status")
+    enriched = []
     for r in rows:
-        d = dict(r)
-        d["due_amount"] = round(max(0.0, float(d["total_amount"]) - float(d["paid_amount"])), 2)
-        result.append(d)
-    return jsonify({"bookings": result})
+        d = _enrich_booking(db, dict(r))
+        if pay_filter and d["payment_status"] != pay_filter:
+            continue
+        enriched.append(d)
+
+    page = max(1, int(request.args.get("page", 1) or 1))
+    per_page = min(100, max(1, int(request.args.get("per_page", 25) or 25)))
+    total = len(enriched)
+    total_pages = max(1, (total + per_page - 1) // per_page)
+    start_idx = (page - 1) * per_page
+    return jsonify({
+        "bookings": enriched[start_idx:start_idx + per_page],
+        "total": total,
+        "page": page,
+        "per_page": per_page,
+        "total_pages": total_pages,
+    })
 
 
 @app.post("/api/bookings")
@@ -542,11 +694,15 @@ def api_create_booking():
     if not village_id:
         return jsonify({"error": "Please select your village."}), 400
 
-    service = db.execute("SELECT * FROM service_types WHERE code = ?", (service_code,)).fetchone()
+    if not service_code and pref_machine_id:
+        m_row = db.execute("SELECT category FROM machines WHERE id = ?", (int(pref_machine_id),)).fetchone()
+        if m_row:
+            service_code = CATEGORY_SERVICE_CODE.get(m_row["category"], "")
+    service = SERVICE_TYPES_BY_CODE.get(service_code)
     if not service:
         return jsonify({"error": "Invalid machine service selected."}), 400
 
-    village = db.execute("SELECT * FROM villages WHERE id = ?", (int(village_id),)).fetchone()
+    village = VILLAGES_BY_ID.get(int(village_id))
     if not village:
         return jsonify({"error": "Invalid village selected."}), 400
 
@@ -584,27 +740,18 @@ def api_create_booking():
         selected_tractor = check["selected_tractor"]
         selected_operator = check["selected_operator"]
         pricing = check["pricing"]
-        season = determine_season(booking_date)
         booking_code = generate_booking_code(db, booking_date)
 
-        # Payment status if customer completes UPI payment during booking
         paid_amount = 0.0
-        payment_status = "unpaid"
         if payment_method == "UPI" and pay_now:
             paid_amount = pricing["total_amount"]
-            payment_status = "paid"
             if not upi_ref:
                 upi_ref = f"UPI{datetime.now().strftime('%y%m%d%H%M%S')}"
-
-        unit = pricing["billing_unit"]
-        hours_logged = quantity if unit == "hour" else (check["duration_hours"] if unit == "acre" else 0.0)
-        acres_logged = quantity if unit == "acre" else land_acres
-        days_logged = quantity if unit == "day" else 0.0
-        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         cur = db.execute(
             """
             INSERT INTO bookings (
+<<<<<<< HEAD
                 booking_code, customer_id, farmer_name, farmer_phone, village_id,
                 crop, season, land_acres, service_type_id, machine_id,
                 coupled_tractor_id, operator_id, booking_date, end_date,
@@ -613,6 +760,14 @@ def api_create_booking():
                 deposit_amount, total_amount, payment_method, payment_status,
                 paid_amount, upi_ref, status, field_notes, sms_sent_at
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'confirmed', ?, ?)
+=======
+                booking_code, customer_id, farmer_name, farmer_phone, farmer_email, village_id,
+                crop, land_acres, service_code, machine_id,
+                coupled_tractor_id, operator_id, booking_date, end_date,
+                start_time, end_time, quantity, deposit_amount, total_amount,
+                payment_method, field_notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+>>>>>>> 4133cb0 (feat: change in the ui and features)
             """,
             (
                 booking_code,
@@ -621,9 +776,8 @@ def api_create_booking():
                 farmer_phone,
                 village["id"],
                 crop,
-                season,
                 land_acres,
-                service["id"],
+                service["code"],
                 selected_machine["id"],
                 selected_tractor["id"] if selected_tractor else None,
                 selected_operator["id"] if selected_operator else None,
@@ -631,22 +785,11 @@ def api_create_booking():
                 check["end_date"],
                 check["start_time"],
                 check["end_time"],
-                check["duration_hours"],
-                unit,
                 quantity,
-                hours_logged,
-                acres_logged,
-                days_logged,
-                pricing["rate"],
-                pricing["subtotal"],
                 pricing["deposit_amount"],
                 pricing["total_amount"],
                 payment_method,
-                payment_status,
-                paid_amount,
-                upi_ref,
                 field_notes,
-                now_str,
             ),
         )
         booking_id = cur.lastrowid
@@ -654,10 +797,10 @@ def api_create_booking():
         if paid_amount > 0:
             db.execute(
                 """
-                INSERT INTO payments (booking_id, customer_id, amount, method, reference, note, recorded_by)
-                VALUES (?, ?, ?, 'UPI', ?, 'Paid during booking', ?)
+                INSERT INTO payments (booking_id, amount, method, reference, note, recorded_by)
+                VALUES (?, ?, 'UPI', ?, 'Paid during booking', ?)
                 """,
-                (booking_id, customer_id, paid_amount, upi_ref, g.user["id"]),
+                (booking_id, paid_amount, upi_ref, g.user["id"]),
             )
 
         full_booking = fetch_full_booking(db, booking_id)
@@ -700,20 +843,46 @@ def api_update_booking(booking_id: int):
         updates.append("status = ?")
         params.append(data["status"])
 
+    new_date = str(data.get("booking_date") or existing["booking_date"]).strip()
+    new_start = str(data.get("start_time") or existing["start_time"]).strip()
+    date_or_time_changed = (new_date != existing["booking_date"]) or (new_start != existing["start_time"])
+    new_end = existing["end_time"]
+    if date_or_time_changed:
+        dur_min = max(30, time_to_minutes(existing["end_time"]) - time_to_minutes(existing["start_time"]))
+        new_end = minutes_to_time(time_to_minutes(new_start) + dur_min)
+        m_conflict = db.execute(
+            """
+            SELECT booking_code FROM bookings
+            WHERE id != ? AND status != 'cancelled'
+              AND (machine_id = ? OR coupled_tractor_id = ?)
+              AND booking_date <= ? AND end_date >= ?
+              AND start_time < ? AND end_time > ?
+            """,
+            (booking_id, existing["machine_id"], existing["machine_id"], new_date, new_date, new_end, new_start),
+        ).fetchone()
+        if m_conflict:
+            return jsonify({"error": f"Machine is already booked by {m_conflict['booking_code']} on {new_date} {new_start}–{new_end}."}), 409
+        updates.extend(["booking_date = ?", "end_date = ?", "start_time = ?", "end_time = ?"])
+        params.extend([new_date, new_date, new_start, new_end])
+
+    op_changed_to = None
     if "operator_id" in data:
         op_id = int(data["operator_id"]) if data["operator_id"] else None
         if op_id:
-            # Verify operator isn't already busy on that slot
+            if not db.execute("SELECT 1 FROM operators WHERE id = ?", (op_id,)).fetchone():
+                return jsonify({"error": "Operator not found."}), 400
             conflict = db.execute(
                 """
                 SELECT booking_code FROM bookings
                 WHERE id != ? AND status != 'cancelled' AND operator_id = ?
                   AND booking_date = ? AND start_time < ? AND end_time > ?
                 """,
-                (booking_id, op_id, existing["booking_date"], existing["end_time"], existing["start_time"]),
+                (booking_id, op_id, new_date, new_end, new_start),
             ).fetchone()
             if conflict:
                 return jsonify({"error": f"That operator is already assigned to {conflict['booking_code']} during this slot."}), 409
+        if op_id != existing["operator_id"] and op_id is not None:
+            op_changed_to = op_id
         updates.append("operator_id = ?")
         params.append(op_id)
 
@@ -737,28 +906,12 @@ def api_update_booking(booking_id: int):
     if "quantity" in data and data["quantity"] is not None:
         qty = float(data["quantity"])
         if qty > 0:
-            subtotal = round(qty * float(existing["rate"]), 2)
-            total = round(subtotal + float(existing["deposit_amount"]), 2)
-            paid = float(existing["paid_amount"])
-            p_status = "paid" if paid >= total - 0.01 else ("partial" if paid > 0 else "unpaid")
-            updates.extend(["quantity = ?", "subtotal = ?", "total_amount = ?", "payment_status = ?"])
-            params.extend([qty, subtotal, total, p_status])
-            if existing["billing_unit"] == "hour":
-                updates.append("hours_logged = ?")
-                params.append(qty)
-            elif existing["billing_unit"] == "acre":
-                updates.append("acres_logged = ?")
-                params.append(qty)
-            elif existing["billing_unit"] == "day":
-                updates.append("days_logged = ?")
-                params.append(qty)
+            svc = SERVICE_TYPES_BY_CODE.get(existing["service_code"], {})
+            rate = float(svc.get("rate", 0))
+            total = round(qty * rate + float(existing["deposit_amount"]), 2)
+            updates.extend(["quantity = ?", "total_amount = ?"])
+            params.extend([qty, total])
 
-    if "hours_logged" in data and data["hours_logged"] is not None:
-        updates.append("hours_logged = ?")
-        params.append(max(0.0, float(data["hours_logged"])))
-    if "acres_logged" in data and data["acres_logged"] is not None:
-        updates.append("acres_logged = ?")
-        params.append(max(0.0, float(data["acres_logged"])))
     if "field_notes" in data:
         updates.append("field_notes = ?")
         params.append(str(data["field_notes"]))
@@ -769,6 +922,16 @@ def api_update_booking(booking_id: int):
     updates.append("updated_at = datetime('now', 'localtime')")
     params.append(booking_id)
     db.execute(f"UPDATE bookings SET {', '.join(updates)} WHERE id = ?", params)
+
+    if date_or_time_changed:
+        msg_hi = build_booking_update_hindi(existing["farmer_name"], existing["booking_code"], "rescheduled", new_date, new_start, new_end)
+        dispatch_hindi_sms(db, phone=existing["farmer_phone"], name=existing["farmer_name"], message_hindi=msg_hi, message_type="status_update", booking_id=booking_id, recipient_user_id=existing["customer_id"])
+    if op_changed_to:
+        op_row = db.execute("SELECT name, phone FROM operators WHERE id = ?", (op_changed_to,)).fetchone()
+        if op_row:
+            op_msg = f"नया काम ({existing['booking_code']}): {new_date} {new_start}–{new_end}, किसान {existing['farmer_name']} ({existing['farmer_phone']})"
+            dispatch_hindi_sms(db, phone=op_row["phone"], name=op_row["name"], message_hindi=op_msg, message_type="status_update", booking_id=booking_id)
+
     db.commit()
     return jsonify({"booking": fetch_full_booking(db, booking_id)})
 
@@ -789,6 +952,8 @@ def api_cancel_booking(booking_id: int):
         "UPDATE bookings SET status = 'cancelled', updated_at = datetime('now', 'localtime') WHERE id = ?",
         (booking_id,),
     )
+    msg_hi = build_booking_update_hindi(existing["farmer_name"], existing["booking_code"], "cancelled", existing["booking_date"])
+    dispatch_hindi_sms(db, phone=existing["farmer_phone"], name=existing["farmer_name"], message_hindi=msg_hi, message_type="status_update", booking_id=booking_id, recipient_user_id=existing["customer_id"])
     db.commit()
     return jsonify({"booking": fetch_full_booking(db, booking_id)})
 
@@ -804,30 +969,25 @@ def api_customer_bill(customer_id: int):
         return jsonify({"error": "Access denied."}), 403
 
     db = get_db()
-    cust = db.execute(
-        """
-        SELECT u.id, u.name, u.phone, u.role, v.name AS village_name, v.tehsil
-        FROM users u
-        LEFT JOIN villages v ON v.id = u.village_id
-        WHERE u.id = ?
-        """,
+    cust_row = db.execute(
+        "SELECT id, name, phone, email, role, village_id FROM users WHERE id = ?",
         (customer_id,),
     ).fetchone()
-    if not cust:
+    if not cust_row:
         return jsonify({"error": "Farmer account not found."}), 404
+    cust = dict(cust_row)
+    vil = VILLAGES_BY_ID.get(cust["village_id"], {})
+    cust["village_name"] = vil.get("name", "")
+    cust["tehsil"] = vil.get("tehsil", "")
 
     rows = db.execute(
         """
         SELECT b.*,
-               st.code AS service_code, st.name_en AS service_name_en, st.name_hi AS service_name_hi,
                m.unit_code, m.name AS machine_name,
                tr.unit_code AS coupled_tractor_code,
-               op.name AS operator_name, op.phone AS operator_phone,
-               v.name AS village_name
+               op.name AS operator_name, op.phone AS operator_phone
         FROM bookings b
-        JOIN service_types st ON st.id = b.service_type_id
         JOIN machines m ON m.id = b.machine_id
-        JOIN villages v ON v.id = b.village_id
         LEFT JOIN machines tr ON tr.id = b.coupled_tractor_id
         LEFT JOIN operators op ON op.id = b.operator_id
         WHERE b.customer_id = ? AND b.status != 'cancelled'
@@ -848,9 +1008,8 @@ def api_customer_bill(customer_id: int):
     last_reminder = None
 
     for r in rows:
-        d = dict(r)
-        due = round(max(0.0, float(d["total_amount"]) - float(d["paid_amount"])), 2)
-        d["due_amount"] = due
+        d = _enrich_booking(db, dict(r), include_reminders=True)
+        due = d["due_amount"]
         d["upi_link"] = make_upi_link(due, f"Dharti {d['booking_code']}") if due > 0 else ""
         items.append(d)
 
@@ -873,7 +1032,7 @@ def api_customer_bill(customer_id: int):
             SELECT p.*, b.booking_code
             FROM payments p
             JOIN bookings b ON b.id = p.booking_id
-            WHERE p.customer_id = ?
+            WHERE b.customer_id = ?
             ORDER BY p.created_at DESC
             """,
             (customer_id,),
@@ -893,7 +1052,7 @@ def api_customer_bill(customer_id: int):
         }
 
     return jsonify({
-        "customer": dict(cust),
+        "customer": cust,
         "upi_id": DHARTI_UPI_ID,
         "upi_link": make_upi_link(balance_due, f"Dharti Bill {cust['phone']}") if balance_due > 0 else "",
         "summary": {
@@ -926,7 +1085,9 @@ def api_pay_booking(booking_id: int):
     if g.user["role"] == "customer" and b["customer_id"] != g.user["id"]:
         return jsonify({"error": "Access denied."}), 403
 
-    due = round(max(0.0, float(b["total_amount"]) - float(b["paid_amount"])), 2)
+    paid_row = db.execute("SELECT COALESCE(SUM(amount), 0) AS paid FROM payments WHERE booking_id = ?", (booking_id,)).fetchone()
+    already_paid = float(paid_row["paid"] or 0)
+    due = round(max(0.0, float(b["total_amount"]) - already_paid), 2)
     if due <= 0.01:
         return jsonify({"error": "This booking is already fully paid."}), 400
 
@@ -949,26 +1110,23 @@ def api_pay_booking(booking_id: int):
         reference = f"UPI{datetime.now().strftime('%y%m%d%H%M%S')}"
     note = str(data.get("note", "")).strip() or ("Online UPI payment" if method == "UPI" else "Cash received")
 
-    new_paid = round(float(b["paid_amount"]) + amount, 2)
+    new_paid = round(already_paid + amount, 2)
     new_remaining = round(max(0.0, float(b["total_amount"]) - new_paid), 2)
-    new_status = "paid" if new_remaining <= 0.01 else "partial"
 
     db.execute(
         """
-        INSERT INTO payments (booking_id, customer_id, amount, method, reference, note, recorded_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO payments (booking_id, amount, method, reference, note, recorded_by)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (booking_id, b["customer_id"], amount, method, reference, note, g.user["id"]),
+        (booking_id, amount, method, reference, note, g.user["id"]),
     )
     db.execute(
         """
         UPDATE bookings
-        SET paid_amount = ?, payment_status = ?, payment_method = ?,
-            upi_ref = CASE WHEN ? != '' THEN ? ELSE upi_ref END,
-            updated_at = datetime('now', 'localtime')
+        SET payment_method = ?, updated_at = datetime('now', 'localtime')
         WHERE id = ?
         """,
-        (new_paid, new_status, method, reference if method == "UPI" else "", reference, booking_id),
+        (method, booking_id),
     )
 
     msg_hi = build_payment_receipt_hindi(b["farmer_name"], b["booking_code"], amount, new_remaining, method)
@@ -1011,10 +1169,12 @@ def api_send_reminders():
         f"""
         SELECT b.customer_id, b.farmer_name, b.farmer_phone,
                COUNT(*) AS unpaid_count,
-               SUM(b.total_amount - b.paid_amount) AS due_amount,
+               SUM(b.total_amount - COALESCE(p.paid, 0)) AS due_amount,
                GROUP_CONCAT(b.id) AS booking_ids
         FROM bookings b
-        WHERE b.status != 'cancelled' AND (b.total_amount - b.paid_amount) > 0.01 {extra}
+        LEFT JOIN (SELECT booking_id, SUM(amount) AS paid FROM payments GROUP BY booking_id) p
+               ON p.booking_id = b.id
+        WHERE b.status != 'cancelled' AND (b.total_amount - COALESCE(p.paid, 0)) > 0.01 {extra}
         GROUP BY b.customer_id
         """,
         params,
@@ -1024,7 +1184,6 @@ def api_send_reminders():
         return jsonify({"error": "No pending dues found matching the selection."}), 404
 
     sent_list = []
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for r in rows:
         msg_hi = build_payment_reminder_hindi(r["farmer_name"], float(r["due_amount"]), int(r["unpaid_count"]), DHARTI_UPI_ID)
         first_bid = int(str(r["booking_ids"]).split(",")[0])
@@ -1036,16 +1195,6 @@ def api_send_reminders():
             message_type="payment_reminder",
             booking_id=first_bid,
             recipient_user_id=r["customer_id"],
-        )
-        b_ids = [int(x) for x in str(r["booking_ids"]).split(",") if x]
-        placeholders = ",".join("?" for _ in b_ids)
-        db.execute(
-            f"""
-            UPDATE bookings
-            SET reminder_count = reminder_count + 1, last_reminder_at = ?
-            WHERE id IN ({placeholders})
-            """,
-            [now_str, *b_ids],
         )
         sent_list.append({
             "customer_id": r["customer_id"],
@@ -1090,23 +1239,21 @@ def api_list_machines():
 @roles_required("admin")
 def api_add_machine():
     data = request.get_json(silent=True) or {}
-    unit_code = str(data.get("unit_code", "")).strip().upper()
     name = str(data.get("name", "")).strip()
     category = str(data.get("category", "")).strip()
-    if not unit_code or not name or category not in (
+    if not name or category not in (
         "tractor", "seed_drill", "combine_harvester", "straw_reaper", "battery_sprayer", "water_pump"
     ):
-        return jsonify({"error": "Valid unit code, name, and category are required."}), 400
+        return jsonify({"error": "Valid name and category are required."}), 400
     db = get_db()
-    if db.execute("SELECT 1 FROM machines WHERE unit_code = ?", (unit_code,)).fetchone():
-        return jsonify({"error": f"Machine code {unit_code} already exists."}), 409
+    uid, unit_code = next_machine_ids(db, category)
     cur = db.execute(
         """
-        INSERT INTO machines (unit_code, name, category, brand_model, deposit_amount, status, notes)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO machines (uid, unit_code, name, category, brand_model, deposit_amount, status, notes)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
-            unit_code, name, category,
+            uid, unit_code, name, category,
             str(data.get("brand_model", "")).strip(),
             float(data.get("deposit_amount", 0) or 0),
             data.get("status", "active"),
@@ -1150,32 +1297,28 @@ def api_update_machine(machine_id: int):
 def api_list_operators():
     db = get_db()
     target_date = request.args.get("date") or date.today().isoformat()
-    ops = db.execute(
-        """
-        SELECT op.*, v.name AS village_name
-        FROM operators op
-        LEFT JOIN villages v ON v.id = op.village_id
-        ORDER BY op.code
-        """
-    ).fetchall()
+    ops = db.execute("SELECT * FROM operators ORDER BY code").fetchall()
     result = []
     for op in ops:
         d = dict(op)
-        jobs = [
-            dict(j) for j in db.execute(
-                """
-                SELECT b.booking_code, b.start_time, b.end_time, b.status,
-                       m.unit_code, v.name AS village_name, st.name_en AS service_name_en
-                FROM bookings b
-                JOIN machines m ON m.id = b.machine_id
-                JOIN villages v ON v.id = b.village_id
-                JOIN service_types st ON st.id = b.service_type_id
-                WHERE b.operator_id = ? AND b.booking_date = ? AND b.status != 'cancelled'
-                ORDER BY b.start_time
-                """,
-                (op["id"], target_date),
-            ).fetchall()
-        ]
+        d["village_name"] = VILLAGES_BY_ID.get(d["village_id"], {}).get("name", "")
+        raw_jobs = db.execute(
+            """
+            SELECT b.booking_code, b.start_time, b.end_time, b.status,
+                   b.village_id, b.service_code, m.unit_code
+            FROM bookings b
+            JOIN machines m ON m.id = b.machine_id
+            WHERE b.operator_id = ? AND b.booking_date = ? AND b.status != 'cancelled'
+            ORDER BY b.start_time
+            """,
+            (op["id"], target_date),
+        ).fetchall()
+        jobs = []
+        for j in raw_jobs:
+            jd = dict(j)
+            jd["village_name"] = VILLAGES_BY_ID.get(jd["village_id"], {}).get("name", "")
+            jd["service_name_en"] = SERVICE_TYPES_BY_CODE.get(jd["service_code"], {}).get("name_en", jd["service_code"])
+            jobs.append(jd)
         d["jobs_on_date"] = jobs
         d["booked_hours"] = round(sum(
             max(0.0, (time_to_minutes(j["end_time"]) - time_to_minutes(j["start_time"])) / 60.0)
@@ -1183,6 +1326,44 @@ def api_list_operators():
         ), 1)
         result.append(d)
     return jsonify({"date": target_date, "operators": result})
+
+
+@app.post("/api/operators")
+@roles_required("admin")
+def api_add_operator():
+    data = request.get_json(silent=True) or {}
+    code = str(data.get("code", "")).strip().upper()
+    name = str(data.get("name", "")).strip()
+    phone = normalize_phone(data.get("phone", ""))
+    skills = str(data.get("skills", "tractor_rotavator")).strip()
+    if not code or len(name) < 2 or len(phone) != 10:
+        return jsonify({"error": "Operator code, name, and 10-digit phone are required."}), 400
+    db = get_db()
+    if db.execute("SELECT 1 FROM operators WHERE code = ? OR phone = ?", (code, phone)).fetchone():
+        return jsonify({"error": "Operator code or phone already exists."}), 409
+    cur = db.execute(
+        """
+        INSERT INTO operators (code, name, phone, skills, shift_start, shift_end, daily_wage, village_id, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active')
+        """,
+        (code, name, phone, skills, str(data.get("shift_start", "06:00")), str(data.get("shift_end", "20:00")), float(data.get("daily_wage", 600)), data.get("village_id") or 1),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM operators WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return jsonify({"operator": dict(row)}), 201
+
+
+@app.delete("/api/operators/<int:op_id>")
+@roles_required("admin")
+def api_delete_operator(op_id: int):
+    db = get_db()
+    used = db.execute("SELECT 1 FROM bookings WHERE operator_id = ? LIMIT 1", (op_id,)).fetchone()
+    if used:
+        db.execute("UPDATE operators SET status = 'inactive' WHERE id = ?", (op_id,))
+    else:
+        db.execute("DELETE FROM operators WHERE id = ?", (op_id,))
+    db.commit()
+    return jsonify({"ok": True, "deactivated": bool(used)})
 
 
 @app.patch("/api/operators/<int:op_id>")
@@ -1249,14 +1430,13 @@ def api_add_expense():
         return jsonify({"error": "Expense amount must be greater than zero."}), 400
 
     machine_id = int(data["machine_id"]) if data.get("machine_id") else None
-    season = determine_season(expense_date)
     db = get_db()
     cur = db.execute(
         """
-        INSERT INTO expenses (machine_id, expense_date, season, category, amount, description, recorded_by)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO expenses (machine_id, expense_date, category, amount, description, recorded_by)
+        VALUES (?, ?, ?, ?, ?, ?)
         """,
-        (machine_id, expense_date, season, category, amount, str(data.get("description", "")).strip(), g.user["id"]),
+        (machine_id, expense_date, category, amount, str(data.get("description", "")).strip(), g.user["id"]),
     )
     db.commit()
     row = db.execute(
@@ -1285,42 +1465,65 @@ def api_list_customers():
     db = get_db()
     rows = db.execute(
         """
-        SELECT u.id, u.name, u.phone, u.created_at,
-               v.id AS village_id, v.name AS village_name,
+        SELECT u.id, u.name, u.phone, u.email, u.village_id, u.created_at,
                COUNT(CASE WHEN b.status != 'cancelled' THEN 1 END) AS job_count,
                COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN b.total_amount ELSE 0 END), 0) AS total_billed,
-               COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN b.paid_amount ELSE 0 END), 0) AS total_paid,
-               COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN MAX(0, b.total_amount - b.paid_amount) ELSE 0 END), 0) AS balance_due,
-               COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND b.total_amount - b.paid_amount > 0.01 THEN b.reminder_count ELSE 0 END), 0) AS reminders_sent
+               COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN COALESCE(p.paid, 0) ELSE 0 END), 0) AS total_paid,
+               COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN MAX(0, b.total_amount - COALESCE(p.paid, 0)) ELSE 0 END), 0) AS balance_due,
+               COALESCE(SUM(CASE WHEN b.status != 'cancelled' AND b.total_amount - COALESCE(p.paid, 0) > 0.01 THEN COALESCE(n.rem_cnt, 0) ELSE 0 END), 0) AS reminders_sent
         FROM users u
-        LEFT JOIN villages v ON v.id = u.village_id
         LEFT JOIN bookings b ON b.customer_id = u.id
+        LEFT JOIN (SELECT booking_id, SUM(amount) AS paid FROM payments GROUP BY booking_id) p ON p.booking_id = b.id
+        LEFT JOIN (SELECT booking_id, COUNT(*) AS rem_cnt FROM notifications WHERE channel = 'SMS' AND message_type = 'payment_reminder' GROUP BY booking_id) n ON n.booking_id = b.id
         WHERE u.role = 'customer'
         GROUP BY u.id
         ORDER BY balance_due DESC, u.name ASC
         """
     ).fetchall()
-    return jsonify({"customers": [dict(r) for r in rows]})
+    customers = []
+    for r in rows:
+        d = dict(r)
+        d["village_name"] = VILLAGES_BY_ID.get(d["village_id"], {}).get("name", "")
+        customers.append(d)
+    return jsonify({"customers": customers})
 
 
 @app.get("/api/villages")
 def api_list_villages():
     db = get_db()
-    rows = db.execute(
-        """
-        SELECT v.*,
-               COUNT(DISTINCT u.id) AS registered_customers,
-               COUNT(CASE WHEN b.status != 'cancelled' THEN 1 END) AS total_jobs,
-               COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN b.total_amount ELSE 0 END), 0) AS total_billed,
-               COALESCE(SUM(CASE WHEN b.status != 'cancelled' THEN MAX(0, b.total_amount - b.paid_amount) ELSE 0 END), 0) AS balance_due
-        FROM villages v
-        LEFT JOIN users u ON u.village_id = v.id AND u.role = 'customer'
-        LEFT JOIN bookings b ON b.village_id = v.id
-        GROUP BY v.id
-        ORDER BY balance_due DESC, v.name ASC
-        """
-    ).fetchall()
-    return jsonify({"villages": [dict(r) for r in rows]})
+    cust_counts = {
+        r["village_id"]: r["cnt"]
+        for r in db.execute(
+            "SELECT village_id, COUNT(*) AS cnt FROM users WHERE role = 'customer' GROUP BY village_id"
+        ).fetchall()
+    }
+    booking_stats = {
+        r["village_id"]: dict(r)
+        for r in db.execute(
+            """
+            SELECT b.village_id,
+                   COUNT(*) AS total_jobs,
+                   COALESCE(SUM(b.total_amount), 0) AS total_billed,
+                   COALESCE(SUM(MAX(0, b.total_amount - COALESCE(p.paid, 0))), 0) AS balance_due
+            FROM bookings b
+            LEFT JOIN (SELECT booking_id, SUM(amount) AS paid FROM payments GROUP BY booking_id) p ON p.booking_id = b.id
+            WHERE b.status != 'cancelled'
+            GROUP BY b.village_id
+            """
+        ).fetchall()
+    }
+    villages = []
+    for v in VILLAGES:
+        st = booking_stats.get(v["id"], {})
+        villages.append({
+            **v,
+            "registered_customers": cust_counts.get(v["id"], 0),
+            "total_jobs": int(st.get("total_jobs", 0)),
+            "total_billed": float(st.get("total_billed", 0.0)),
+            "balance_due": float(st.get("balance_due", 0.0)),
+        })
+    villages.sort(key=lambda x: (-x["balance_due"], x["name"]))
+    return jsonify({"villages": villages})
 
 
 @app.get("/api/sms")
@@ -1329,12 +1532,24 @@ def api_list_sms():
     db = get_db()
     if g.user["role"] == "customer":
         rows = db.execute(
-            "SELECT * FROM sms_messages WHERE recipient_user_id = ? OR recipient_phone = ? ORDER BY created_at DESC, id DESC LIMIT 100",
+            """
+            SELECT id, booking_id, recipient_user_id, recipient AS recipient_phone, recipient_name,
+                   message_type, message AS message_hindi, gateway, status, provider_ref, created_at
+            FROM notifications
+            WHERE channel = 'SMS' AND (recipient_user_id = ? OR recipient = ?)
+            ORDER BY created_at DESC, id DESC LIMIT 100
+            """,
             (g.user["id"], g.user["phone"]),
         ).fetchall()
     else:
         rows = db.execute(
-            "SELECT * FROM sms_messages ORDER BY created_at DESC, id DESC LIMIT 150"
+            """
+            SELECT id, booking_id, recipient_user_id, recipient AS recipient_phone, recipient_name,
+                   message_type, message AS message_hindi, gateway, status, provider_ref, created_at
+            FROM notifications
+            WHERE channel = 'SMS'
+            ORDER BY created_at DESC, id DESC LIMIT 150
+            """
         ).fetchall()
     return jsonify({"messages": [dict(r) for r in rows], "gateway": sms_gateway_mode()})
 
@@ -1354,49 +1569,46 @@ def _build_owner_summary(db, period: str, season_filter: str) -> dict:
         e_dt = min(date.today(), datetime.strptime(end_date, "%Y-%m-%d").date())
         days_in_period = max(1, (e_dt - s_dt).days + 1)
 
-    b_clauses = ["b.status != 'cancelled'", "b.booking_date >= ?", "b.booking_date <= ?"]
-    b_params = [start_date, end_date]
-    e_clauses = ["e.expense_date >= ?", "e.expense_date <= ?"]
-    e_params = [start_date, end_date]
+    b_rows = [
+        _enrich_booking(db, dict(r))
+        for r in db.execute(
+            """
+            SELECT * FROM bookings
+            WHERE status != 'cancelled' AND booking_date >= ? AND booking_date <= ?
+            """,
+            (start_date, end_date),
+        ).fetchall()
+    ]
+    e_rows = [
+        dict(r)
+        for r in db.execute(
+            "SELECT * FROM expenses WHERE expense_date >= ? AND expense_date <= ?",
+            (start_date, end_date),
+        ).fetchall()
+    ]
 
     if season_filter and season_filter != "all":
-        b_clauses.append("b.season = ?")
-        b_params.append(season_filter)
-        e_clauses.append("e.season = ?")
-        e_params.append(season_filter)
+        b_rows = [b for b in b_rows if b["season"] == season_filter]
+        e_rows = [e for e in e_rows if determine_season(e["expense_date"]) == season_filter]
 
-    b_where = " AND ".join(b_clauses)
-    e_where = " AND ".join(e_clauses)
+    total_bookings = len(b_rows)
+    total_billed = round(sum(float(b["total_amount"]) for b in b_rows), 2)
+    total_rental_income = round(sum(float(b["subtotal"]) for b in b_rows), 2)
+    total_collected = round(sum(float(b["paid_amount"]) for b in b_rows), 2)
+    period_due = round(sum(float(b["due_amount"]) for b in b_rows), 2)
+    total_acres = round(sum(float(b["acres_logged"]) for b in b_rows), 1)
+    total_machine_hours = round(sum(float(b["duration_hours"]) for b in b_rows), 1)
+    exp_total = round(sum(float(e["amount"]) for e in e_rows), 2)
 
-    # KPI totals
-    kpi_row = db.execute(
-        f"""
-        SELECT
-            COUNT(*) AS total_bookings,
-            COALESCE(SUM(b.total_amount), 0) AS total_billed,
-            COALESCE(SUM(b.subtotal), 0) AS total_rental_income,
-            COALESCE(SUM(b.paid_amount), 0) AS total_collected,
-            COALESCE(SUM(MAX(0, b.total_amount - b.paid_amount)), 0) AS period_due,
-            COALESCE(SUM(b.acres_logged), 0) AS total_acres,
-            COALESCE(SUM(b.duration_hours), 0) AS total_machine_hours
+    all_active = db.execute(
+        """
+        SELECT b.id, b.village_id, b.customer_id, b.booking_date, b.total_amount, COALESCE(p.paid, 0) AS paid_amount
         FROM bookings b
-        WHERE {b_where}
-        """,
-        b_params,
-    ).fetchone()
-
-    exp_total = db.execute(
-        f"SELECT COALESCE(SUM(e.amount), 0) AS total_expenses FROM expenses e WHERE {e_where}",
-        e_params,
-    ).fetchone()["total_expenses"]
-
-    # Overall dues across all unpaid jobs (for village money owed)
-    all_dues_total = db.execute(
+        LEFT JOIN (SELECT booking_id, SUM(amount) AS paid FROM payments GROUP BY booking_id) p ON p.booking_id = b.id
+        WHERE b.status != 'cancelled'
         """
-        SELECT COALESCE(SUM(MAX(0, total_amount - paid_amount)), 0) AS owed
-        FROM bookings WHERE status != 'cancelled'
-        """
-    ).fetchone()["owed"]
+    ).fetchall()
+    all_dues_total = round(sum(max(0.0, float(r["total_amount"]) - float(r["paid_amount"])) for r in all_active), 2)
 
     # Per-machine income, running cost & utilization
     machines = db.execute("SELECT * FROM machines WHERE status != 'retired' ORDER BY category, unit_code").fetchall()
@@ -1404,44 +1616,14 @@ def _build_owner_summary(db, period: str, season_filter: str) -> dict:
 
     machine_stats = []
     for m in machines:
-        rev_row = db.execute(
-            f"""
-            SELECT
-                COUNT(*) AS jobs,
-                COALESCE(SUM(b.subtotal), 0) AS rental_income,
-                COALESCE(SUM(b.total_amount), 0) AS total_billed,
-                COALESCE(SUM(b.paid_amount), 0) AS collected,
-                COALESCE(SUM(b.duration_hours), 0) AS booked_hours,
-                COALESCE(SUM(b.acres_logged), 0) AS acres,
-                COALESCE(SUM(b.days_logged), 0) AS days
-            FROM bookings b
-            WHERE {b_where} AND b.machine_id = ?
-            """,
-            [*b_params, m["id"]],
-        ).fetchone()
-
-        # Also count coupled tractor hours (when a tractor pulled a seed drill / straw reaper)
-        coupled_hrs = 0.0
-        if m["category"] == "tractor":
-            coupled_row = db.execute(
-                f"""
-                SELECT COUNT(*) AS jobs, COALESCE(SUM(b.duration_hours), 0) AS hrs
-                FROM bookings b
-                WHERE {b_where} AND b.coupled_tractor_id = ?
-                """,
-                [*b_params, m["id"]],
-            ).fetchone()
-            coupled_hrs = float(coupled_row["hrs"] or 0)
-
-        cost_row = db.execute(
-            f"SELECT COALESCE(SUM(e.amount), 0) AS cost FROM expenses e WHERE {e_where} AND e.machine_id = ?",
-            [*e_params, m["id"]],
-        ).fetchone()
-
-        income = round(float(rev_row["rental_income"] or 0), 2)
-        cost = round(float(cost_row["cost"] or 0), 2)
+        m_bookings = [b for b in b_rows if b["machine_id"] == m["id"]]
+        coupled_hrs = sum(float(b["duration_hours"]) for b in b_rows if m["category"] == "tractor" and b["coupled_tractor_id"] == m["id"])
+        income = round(sum(float(b["subtotal"]) for b in m_bookings), 2)
+        collected = round(sum(float(b["paid_amount"]) for b in m_bookings), 2)
+        cost = round(sum(float(e["amount"]) for e in e_rows if e["machine_id"] == m["id"]), 2)
         profit = round(income - cost, 2)
-        total_hrs = round(float(rev_row["booked_hours"] or 0) + coupled_hrs, 1)
+        booked_hrs = sum(float(b["duration_hours"]) for b in m_bookings)
+        total_hrs = round(booked_hrs + coupled_hrs, 1)
         util_pct = round(min(100.0, (total_hrs / capacity_hours_per_machine) * 100.0), 1)
 
         machine_stats.append({
@@ -1450,17 +1632,17 @@ def _build_owner_summary(db, period: str, season_filter: str) -> dict:
             "name": m["name"],
             "category": m["category"],
             "status": m["status"],
-            "jobs": int(rev_row["jobs"] or 0),
+            "jobs": len(m_bookings),
             "income": income,
-            "collected": round(float(rev_row["collected"] or 0), 2),
+            "collected": collected,
             "running_cost": cost,
             "net_profit": profit,
             "booked_hours": total_hrs,
             "coupled_hours": round(coupled_hrs, 1),
             "capacity_hours": capacity_hours_per_machine,
             "utilization_pct": util_pct,
-            "acres": round(float(rev_row["acres"] or 0), 1),
-            "days": round(float(rev_row["days"] or 0), 1),
+            "acres": round(sum(float(b["acres_logged"]) for b in m_bookings), 1),
+            "days": round(sum(float(b["days_logged"]) for b in m_bookings), 1),
         })
 
     # Category roll-up for clean visual comparison
@@ -1481,48 +1663,61 @@ def _build_owner_summary(db, period: str, season_filter: str) -> dict:
         c["utilization_pct"] = round(min(100.0, (c["booked_hours"] / max(1.0, c["capacity_hours"])) * 100.0), 1)
         category_stats.append(c)
 
-    # Money owed by village (all outstanding dues so owner never misses old unpaid accounts!)
-    village_dues = [
-        dict(r) for r in db.execute(
-            """
-            SELECT
-                v.id AS village_id,
-                v.name AS village_name,
-                v.tehsil,
-                COUNT(DISTINCT CASE WHEN b.total_amount - b.paid_amount > 0.01 THEN b.customer_id END) AS unpaid_farmers,
-                COUNT(CASE WHEN b.total_amount - b.paid_amount > 0.01 THEN 1 END) AS unpaid_jobs,
-                COALESCE(SUM(b.total_amount), 0) AS total_billed,
-                COALESCE(SUM(b.paid_amount), 0) AS total_paid,
-                COALESCE(SUM(MAX(0, b.total_amount - b.paid_amount)), 0) AS amount_owed,
-                MIN(CASE WHEN b.total_amount - b.paid_amount > 0.01 THEN b.booking_date END) AS oldest_due_date
-            FROM bookings b
-            JOIN villages v ON v.id = b.village_id
-            WHERE b.status != 'cancelled'
-            GROUP BY v.id
-            HAVING amount_owed > 0.01
-            ORDER BY amount_owed DESC
-            """
-        ).fetchall()
-    ]
+    # Money owed by village (all outstanding dues)
+    v_acc = {}
+    for r in all_active:
+        due = max(0.0, float(r["total_amount"]) - float(r["paid_amount"]))
+        if due <= 0.01:
+            continue
+        vid = r["village_id"]
+        if vid not in v_acc:
+            v_info = VILLAGES_BY_ID.get(vid, {})
+            v_acc[vid] = {
+                "village_id": vid,
+                "village_name": v_info.get("name", ""),
+                "tehsil": v_info.get("tehsil", ""),
+                "unpaid_farmers_set": set(),
+                "unpaid_jobs": 0,
+                "total_billed": 0.0,
+                "total_paid": 0.0,
+                "amount_owed": 0.0,
+                "oldest_due_date": r["booking_date"],
+            }
+        v_acc[vid]["unpaid_farmers_set"].add(r["customer_id"])
+        v_acc[vid]["unpaid_jobs"] += 1
+        v_acc[vid]["total_billed"] += float(r["total_amount"])
+        v_acc[vid]["total_paid"] += float(r["paid_amount"])
+        v_acc[vid]["amount_owed"] += due
+        if r["booking_date"] < v_acc[vid]["oldest_due_date"]:
+            v_acc[vid]["oldest_due_date"] = r["booking_date"]
+
+    village_dues = []
+    for v in v_acc.values():
+        village_dues.append({
+            "village_id": v["village_id"],
+            "village_name": v["village_name"],
+            "tehsil": v["tehsil"],
+            "unpaid_farmers": len(v["unpaid_farmers_set"]),
+            "unpaid_jobs": v["unpaid_jobs"],
+            "total_billed": round(v["total_billed"], 2),
+            "total_paid": round(v["total_paid"], 2),
+            "amount_owed": round(v["amount_owed"], 2),
+            "oldest_due_date": v["oldest_due_date"],
+        })
+    village_dues.sort(key=lambda x: -x["amount_owed"])
 
     # Expenses by category
-    expense_breakdown = [
-        dict(r) for r in db.execute(
-            f"""
-            SELECT e.category, COALESCE(SUM(e.amount), 0) AS amount
-            FROM expenses e WHERE {e_where}
-            GROUP BY e.category ORDER BY amount DESC
-            """,
-            e_params,
-        ).fetchall()
-    ]
+    exp_cat = {}
+    for e in e_rows:
+        exp_cat[e["category"]] = exp_cat.get(e["category"], 0.0) + float(e["amount"])
+    expense_breakdown = [{"category": k, "amount": round(v, 2)} for k, v in sorted(exp_cat.items(), key=lambda x: -x[1])]
 
     avg_util = round(
         sum(ms["booked_hours"] for ms in machine_stats) / max(1, sum(ms["capacity_hours"] for ms in machine_stats)) * 100.0,
         1,
     )
-    total_income = round(float(kpi_row["total_rental_income"] or 0), 2)
-    total_cost = round(float(exp_total or 0), 2)
+    total_income = total_rental_income
+    total_cost = exp_total
     net_profit = round(total_income - total_cost, 2)
 
     top_villages_en = ", ".join(f"{vd['village_name']} (₹{int(vd['amount_owed']):,})" for vd in village_dues[:3]) or "None"
@@ -1530,9 +1725,9 @@ def _build_owner_summary(db, period: str, season_filter: str) -> dict:
 
     share_text_en = (
         f"Dharti Agri Rentals — {label}\n"
-        f"Jobs: {kpi_row['total_bookings']} | Fleet Busy: {avg_util}%\n"
+        f"Jobs: {total_bookings} | Fleet Busy: {avg_util}%\n"
         f"Rental Income: ₹{int(total_income):,}\n"
-        f"Collected: ₹{int(kpi_row['total_collected']):,}\n"
+        f"Collected: ₹{int(total_collected):,}\n"
         f"Running Cost: ₹{int(total_cost):,}\n"
         f"Net Profit: ₹{int(net_profit):,}\n"
         f"Total Money Owed (All Villages): ₹{int(all_dues_total):,}\n"
@@ -1540,9 +1735,9 @@ def _build_owner_summary(db, period: str, season_filter: str) -> dict:
     )
     share_text_hi = (
         f"धरती एग्री रेंटल्स — {label}\n"
-        f"कुल काम: {kpi_row['total_bookings']} | मशीन उपयोग: {avg_util}%\n"
+        f"कुल काम: {total_bookings} | मशीन उपयोग: {avg_util}%\n"
         f"किराया आय: ₹{int(total_income):,}\n"
-        f"प्राप्त राशि: ₹{int(kpi_row['total_collected']):,}\n"
+        f"प्राप्त राशि: ₹{int(total_collected):,}\n"
         f"खर्च (डीजल/मरम्मत/वेतन): ₹{int(total_cost):,}\n"
         f"शुद्ध लाभ: ₹{int(net_profit):,}\n"
         f"कुल बकाया (सभी गाँव): ₹{int(all_dues_total):,}\n"
@@ -1555,17 +1750,17 @@ def _build_owner_summary(db, period: str, season_filter: str) -> dict:
         "date_range": {"start": start_date, "end": end_date, "days": days_in_period},
         "season_filter": season_filter,
         "kpis": {
-            "total_bookings": int(kpi_row["total_bookings"] or 0),
-            "total_billed": round(float(kpi_row["total_billed"] or 0), 2),
+            "total_bookings": total_bookings,
+            "total_billed": total_billed,
             "total_rental_income": total_income,
-            "total_collected": round(float(kpi_row["total_collected"] or 0), 2),
-            "period_due": round(float(kpi_row["period_due"] or 0), 2),
+            "total_collected": total_collected,
+            "period_due": period_due,
             "total_running_cost": total_cost,
             "net_profit": net_profit,
-            "total_owed_all_villages": round(float(all_dues_total or 0), 2),
+            "total_owed_all_villages": all_dues_total,
             "avg_utilization_pct": avg_util,
-            "total_acres": round(float(kpi_row["total_acres"] or 0), 1),
-            "total_machine_hours": round(float(kpi_row["total_machine_hours"] or 0), 1),
+            "total_acres": total_acres,
+            "total_machine_hours": total_machine_hours,
         },
         "machines": machine_stats,
         "categories": category_stats,
