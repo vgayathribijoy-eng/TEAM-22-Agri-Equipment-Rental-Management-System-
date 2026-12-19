@@ -655,8 +655,6 @@ def api_create_booking():
             customer_id = cust_row["id"]
 
     booking_email = str(data.get("email", "")).strip()
-    if booking_email and "@" in booking_email:
-        db.execute("UPDATE users SET email = ? WHERE id = ?", (booking_email, customer_id))
 
     # Atomic check-and-insert to prevent double booking of machine, tractor, or operator
     try:
@@ -755,6 +753,8 @@ def api_create_booking():
             "UPDATE users SET sms_consent = ?, whatsapp_consent = ? WHERE id = ?",
             (1 if sms_consent else 0, 1 if whatsapp_consent else 0, customer_id),
         )
+        if booking_email and "@" in booking_email:
+            db.execute("UPDATE users SET email = ? WHERE id = ?", (booking_email, customer_id))
 
         if paid_amount > 0:
             db.execute(
@@ -779,11 +779,23 @@ def api_create_booking():
         whatsapp_consent=whatsapp_consent,
         sms_callback_url=_absolute_callback_url("/webhooks/twilio/sms-status"),
     )
+
+    # Also send bill email if user has an email address
+    email_result = None
+    cust_email_row = db.execute("SELECT email FROM users WHERE id = ?", (customer_id,)).fetchone()
+    recipient_email = booking_email or (cust_email_row["email"].strip() if cust_email_row and cust_email_row["email"] else "")
+    if recipient_email and "@" in recipient_email:
+        bill_payload = _build_bill_payload(db, customer_id)
+        if bill_payload:
+            subj, body = build_bill_email_body(bill_payload)
+            email_result = send_bill_email(recipient_email, subj, body)
+
     full_booking = fetch_full_booking(db, booking_id)
     full_booking["upi_link"] = make_upi_link(full_booking["due_amount"] or full_booking["total_amount"], f"Dharti {booking_code}")
     return jsonify({
         "booking": full_booking,
         "notifications": notifications,
+        "email_result": email_result,
         "message": "Booking confirmed!",
     }), 201
 
@@ -1577,27 +1589,10 @@ def api_worker_dashboard():
             (g.user["id"],),
         ).fetchall()
     ]
-    shop_items = [
-        dict(r) for r in db.execute("SELECT * FROM shop_items ORDER BY category, name").fetchall()
-    ]
-    my_orders = [
-        dict(r) for r in db.execute(
-            """
-            SELECT o.*, i.name AS item_name, i.unit AS item_unit, i.code AS item_code
-            FROM shop_orders o
-            JOIN shop_items i ON i.id = o.item_id
-            WHERE o.user_id = ?
-            ORDER BY o.created_at DESC, o.id DESC
-            """,
-            (g.user["id"],),
-        ).fetchall()
-    ]
     return jsonify({
         "today": date.today().isoformat(),
         "open_jobs": open_jobs,
         "my_jobs": my_jobs,
-        "shop_items": shop_items,
-        "my_orders": my_orders,
     })
 
 
@@ -1664,70 +1659,6 @@ def api_worker_cancel_job(job_id: int):
     db.execute("UPDATE worker_jobs SET status = 'cancelled' WHERE id = ?", (job_id,))
     db.commit()
     return jsonify({"ok": True})
-
-
-@app.get("/api/shop/items")
-@login_required
-def api_shop_items():
-    db = get_db()
-    items = [dict(r) for r in db.execute("SELECT * FROM shop_items ORDER BY category, name").fetchall()]
-    orders = [
-        dict(r) for r in db.execute(
-            """
-            SELECT o.*, i.name AS item_name, i.unit AS item_unit, i.code AS item_code
-            FROM shop_orders o
-            JOIN shop_items i ON i.id = o.item_id
-            WHERE o.user_id = ?
-            ORDER BY o.created_at DESC, o.id DESC
-            """,
-            (g.user["id"],),
-        ).fetchall()
-    ]
-    return jsonify({"items": items, "orders": orders})
-
-
-@app.post("/api/shop/orders")
-@login_required
-def api_shop_create_order():
-    data = request.get_json(silent=True) or {}
-    item_id = data.get("item_id")
-    payment_method = str(data.get("payment_method", "COD")).upper().strip()
-    if payment_method not in ("UPI", "COD"):
-        return jsonify({"error": "Payment method must be UPI or COD."}), 400
-    try:
-        qty = int(data.get("quantity", 1))
-        if qty < 1:
-            raise ValueError
-    except (ValueError, TypeError):
-        return jsonify({"error": "Quantity must be at least 1."}), 400
-
-    db = get_db()
-    item = db.execute("SELECT * FROM shop_items WHERE id = ?", (int(item_id),)).fetchone() if item_id else None
-    if not item:
-        return jsonify({"error": "Item not found."}), 404
-    if item["stock"] < qty:
-        return jsonify({"error": f"Only {item['stock']} {item['unit']}(s) in stock."}), 400
-
-    total = round(float(item["price"]) * qty, 2)
-    order_code = f"ORD-{datetime.now().strftime('%y%m%d%H%M%S')}-{g.user['id']}"
-    cur = db.execute(
-        """
-        INSERT INTO shop_orders (order_code, user_id, item_id, quantity, unit_price, total_amount, payment_method, status)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'confirmed')
-        """,
-        (order_code, g.user["id"], item["id"], qty, item["price"], total, payment_method),
-    )
-    db.execute("UPDATE shop_items SET stock = stock - ? WHERE id = ?", (qty, item["id"]))
-    db.commit()
-    order = db.execute(
-        """
-        SELECT o.*, i.name AS item_name, i.unit AS item_unit, i.code AS item_code
-        FROM shop_orders o JOIN shop_items i ON i.id = o.item_id
-        WHERE o.id = ?
-        """,
-        (cur.lastrowid,),
-    ).fetchone()
-    return jsonify({"order": dict(order), "message": f"Order {order_code} placed for {item['name']} (₹{total:,.0f})!"}), 201
 
 
 # ---------------------------------------------------------------------------

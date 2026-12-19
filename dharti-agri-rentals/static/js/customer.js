@@ -18,6 +18,7 @@
     village: document.getElementById("b-village"),
     crop: document.getElementById("b-crop"),
     acres: document.getElementById("b-acres"),
+    serviceSearch: document.getElementById("b-service-search"),
     service: document.getElementById("b-service"),
     toolCatGroup: document.getElementById("tool-cat-group"),
     toolCat: document.getElementById("b-tool-cat"),
@@ -32,7 +33,6 @@
     qty: document.getElementById("b-qty"),
     qtyLabel: document.getElementById("b-qty-label"),
     qtyHint: document.getElementById("b-qty-hint"),
-    machine: document.getElementById("b-machine"),
     notes: document.getElementById("b-notes"),
     upiSection: document.getElementById("upi-section"),
     upiQr: document.getElementById("upi-qr-wrap"),
@@ -158,14 +158,12 @@
       days: Number(els.days.value || 0),
       hours: Number(els.hours.value || 0),
       tool_category: svc.code === "small_tools" ? els.toolCat.value : null,
-      machine_id: els.machine.value ? Number(els.machine.value) : null,
     };
 
     try {
       const res = await Dharti.api("/api/availability/check", { method: "POST", body: payload });
       state.lastCheck = res;
       renderLiveCheck(res, svc);
-      updateMachineDropdown(res.free_machines || [], els.machine.value);
       updateUpiBox(res);
     } catch (err) {
       els.checkBody.innerHTML = `<div class="alert alert-error" style="margin:0;">${Dharti.esc(err.message)}</div>`;
@@ -173,18 +171,62 @@
     }
   }
 
-  function updateMachineDropdown(freeList, keepId) {
-    const prev = String(keepId || "");
-    let html = `<option value="">Auto-assign first available (${freeList.length} free)</option>`;
-    freeList.forEach((m) => {
-      const sel = String(m.id) === prev ? "selected" : "";
-      html += `<option value="${m.id}" ${sel}>${Dharti.esc(m.unit_code)} — ${Dharti.esc(m.name)}</option>`;
-    });
-    if (prev && !freeList.some((m) => String(m.id) === prev)) {
-      html += `<option value="${prev}" selected>Selected unit (busy in this slot)</option>`;
+  function createCombo({ inputEl, hiddenEl, menuEl, onSelect }) {
+    let items = [];
+    function render(query) {
+      const q = (query || "").trim().toLowerCase();
+      const matched = q
+        ? items.filter((it) => (it.search || it.label).toLowerCase().includes(q))
+        : items;
+      if (!matched.length) {
+        menuEl.innerHTML = `<div class="combo-empty">No matching items</div>`;
+        return;
+      }
+      menuEl.innerHTML = matched.map((it) =>
+        `<div class="combo-item${String(it.value) === String(hiddenEl.value) ? " active" : ""}" data-val="${Dharti.esc(it.value)}">${Dharti.esc(it.label)}</div>`
+      ).join("");
+      menuEl.querySelectorAll(".combo-item").forEach((el) => {
+        el.addEventListener("mousedown", (ev) => {
+          ev.preventDefault();
+          const chosen = items.find((it) => String(it.value) === el.dataset.val);
+          if (chosen) {
+            hiddenEl.value = chosen.value;
+            inputEl.value = chosen.value ? chosen.label : "";
+            menuEl.classList.remove("open");
+            if (onSelect) onSelect(chosen);
+          }
+        });
+      });
     }
-    els.machine.innerHTML = html;
+    inputEl.addEventListener("focus", () => {
+      render("");
+      menuEl.classList.add("open");
+    });
+    inputEl.addEventListener("click", () => {
+      render("");
+      menuEl.classList.add("open");
+    });
+    inputEl.addEventListener("input", () => {
+      render(inputEl.value);
+      menuEl.classList.add("open");
+    });
+    inputEl.addEventListener("blur", () => {
+      setTimeout(() => menuEl.classList.remove("open"), 150);
+    });
+    return {
+      setItems(nextItems) {
+        items = nextItems;
+        render(inputEl.value);
+      },
+      setValue(val) {
+        const found = items.find((it) => String(it.value) === String(val));
+        hiddenEl.value = found ? found.value : "";
+        inputEl.value = found && found.value ? found.label : "";
+      },
+    };
   }
+
+  let serviceCombo = null;
 
   function updateUpiBox(res) {
     const show = getSelectedPayMethod() === "UPI";
@@ -268,7 +310,6 @@
           days: Number(els.days.value || 0),
           hours: Number(els.hours.value || 0),
           quantity: Number(els.qty.value),
-          machine_id: els.machine.value ? Number(els.machine.value) : null,
           field_notes: els.notes.value.trim(),
           payment_method: payMethod,
           pay_now: payMethod === "UPI" && els.payNow.checked,
@@ -277,7 +318,7 @@
           whatsapp_consent: Boolean(document.getElementById("b-wa-consent")?.checked),
         },
       });
-      showConfirmationModal(res.booking, res.notifications);
+      showConfirmationModal(res.booking, res.notifications, res.email_result);
       Dharti.toast("Booking confirmed!", "success");
       await Promise.all([loadMyBookings(), loadMyBill(), runAvailabilityCheck()]);
     } catch (err) {
@@ -308,12 +349,17 @@
   function renderNotifBox(title, n, bookingId, channel) {
     if (!n) return "";
     const canRetry = ["failed", "undelivered", "not_sent"].includes(n.delivery_status);
+    const waDigits = String(n.phone || "").replace(/\D/g, "").slice(-10);
+    const waLink = channel === "whatsapp" && waDigits.length === 10 && n.message_hindi
+      ? `https://wa.me/91${waDigits}?text=${encodeURIComponent(n.message_hindi)}`
+      : "";
     return `
       <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:var(--surface-elevated);margin-top:8px;">
         <div class="flex-between" style="gap:8px;margin-bottom:6px;">
           <strong>${Dharti.esc(title)} (${Dharti.esc(n.phone)})</strong>
           <div class="flex gap-1" style="align-items:center;">
             ${notifBadge(n.delivery_status)}
+            ${waLink ? `<a href="${waLink}" target="_blank" rel="noopener" class="btn btn-whatsapp btn-sm">Open in WhatsApp</a>` : ""}
             ${canRetry ? `<button type="button" class="btn btn-outline btn-sm" data-cust-retry="${channel}" data-bk="${bookingId}">Retry</button>` : ""}
           </div>
         </div>
@@ -322,10 +368,17 @@
       </div>`;
   }
 
-  function showConfirmationModal(b, notifications) {
+  function showConfirmationModal(b, notifications, emailResult) {
     const body = document.getElementById("confirm-modal-body");
     const smsN = notifications && notifications.sms;
     const waN = notifications && notifications.whatsapp;
+    const emailHtml = emailResult
+      ? `<div class="alert ${emailResult.status === "SENT" ? "alert-success" : "alert-warning"}" style="margin-top:8px;">
+          ${emailResult.status === "SENT"
+            ? `Bill emailed to <strong>${Dharti.esc(emailResult.recipient)}</strong>.`
+            : `Email status (${Dharti.esc(emailResult.status)}): ${Dharti.esc(emailResult.error || "Check .env SMTP settings")}`}
+        </div>`
+      : "";
     body.innerHTML = `
       <div class="alert alert-success">
         Booking <strong>${Dharti.esc(b.booking_code)}</strong> is confirmed for <strong>${Dharti.fmtDate(b.booking_date)}</strong>${b.end_date && b.end_date !== b.booking_date ? ` to <strong>${Dharti.fmtDate(b.end_date)}</strong>` : ""} (${b.start_time}–${b.end_time}).
@@ -343,6 +396,7 @@
         </div>
       </div>
       <div id="cust-notif-wrap">
+        ${emailHtml}
         ${renderNotifBox("Hindi SMS", smsN, b.id, "sms")}
         ${renderNotifBox("Hindi WhatsApp", waN, b.id, "whatsapp")}
       </div>
@@ -554,60 +608,6 @@
     }
   };
 
-  async function loadShop() {
-    const itemsWrap = document.getElementById("shop-items-wrap");
-    const ordersWrap = document.getElementById("shop-orders-wrap");
-    if (!itemsWrap || !ordersWrap) return;
-    try {
-      const data = await Dharti.api("/api/shop/items");
-      itemsWrap.innerHTML = `<table>
-        <thead><tr><th>Item</th><th>Category</th><th class="num">Price</th><th class="num">Stock</th><th>Buy</th></tr></thead>
-        <tbody>
-          ${data.items.map((it) => `<tr>
-            <td><strong>${Dharti.esc(it.name)}</strong><br><span class="field-hint">${Dharti.esc(it.description)}</span></td>
-            <td><span class="badge badge-slate">${Dharti.esc(it.category)}</span></td>
-            <td class="num"><strong>${Dharti.inr(it.price)}</strong> / ${Dharti.esc(it.unit)}</td>
-            <td class="num">${it.stock}</td>
-            <td>
-              <div class="flex gap-1" style="align-items:center;">
-                <input type="number" id="shop-qty-${it.id}" min="1" max="${it.stock}" value="1" style="width:62px;" />
-                <button type="button" class="btn btn-primary btn-sm" onclick="buyShopItem(${it.id})" ${it.stock < 1 ? "disabled" : ""}>Buy</button>
-              </div>
-            </td>
-          </tr>`).join("")}
-        </tbody>
-      </table>`;
-
-      if (!data.orders.length) {
-        ordersWrap.innerHTML = `<div class="empty-state">No supply orders yet.</div>`;
-      } else {
-        ordersWrap.innerHTML = data.orders.map((o) => `
-          <div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:0.86rem;">
-            <div class="flex-between"><strong>${Dharti.esc(o.item_name)} × ${o.quantity}</strong><strong>${Dharti.inr(o.total_amount)}</strong></div>
-            <div class="field-hint">${Dharti.esc(o.order_code)} • ${Dharti.esc(o.payment_method)} • ${Dharti.esc(o.created_at)}</div>
-          </div>
-        `).join("");
-      }
-    } catch (err) {
-      itemsWrap.innerHTML = `<div class="empty-state">${Dharti.esc(err.message)}</div>`;
-    }
-  }
-
-  window.buyShopItem = async function (itemId) {
-    const qtyEl = document.getElementById(`shop-qty-${itemId}`);
-    const qty = Number((qtyEl && qtyEl.value) || 1);
-    try {
-      const res = await Dharti.api("/api/shop/orders", {
-        method: "POST",
-        body: { item_id: itemId, quantity: qty, payment_method: "COD" },
-      });
-      Dharti.toast(res.message, "success");
-      await loadShop();
-    } catch (err) {
-      Dharti.toast(err.message, "error");
-    }
-  };
-
   async function init() {
     populateStartTimes();
     const meta = await Dharti.api("/api/meta");
@@ -619,17 +619,29 @@
       return `<option value="${v.id}" ${sel}>${Dharti.esc(v.name)} (${Dharti.esc(v.tehsil)})</option>`;
     }).join("");
 
-    // Populate services
-    els.service.innerHTML = meta.services.map((s) => {
-      state.servicesMap[s.code] = s;
-      return `<option value="${s.code}">${Dharti.esc(s.name_en)} — ${Dharti.inr(s.rate)} / ${s.pricing_unit} (${Dharti.esc(s.name_hi)})</option>`;
-    }).join("");
+    // Populate services combobox (click to open dropdown + type to filter)
+    meta.services.forEach((s) => { state.servicesMap[s.code] = s; });
+    serviceCombo = createCombo({
+      inputEl: els.serviceSearch,
+      hiddenEl: els.service,
+      menuEl: document.getElementById("b-service-menu"),
+      onSelect: () => {
+        updateServiceFields();
+        scheduleCheck();
+      },
+    });
+    serviceCombo.setItems(meta.services.map((s) => ({
+      value: s.code,
+      label: `${s.name_en} — ${Dharti.inr(s.rate)} / ${s.pricing_unit} (${s.name_hi})`,
+      search: `${s.name_en} ${s.name_hi} ${s.code} ${s.pricing_unit} ${s.rate}`,
+    })));
+    if (meta.services.length) serviceCombo.setValue(meta.services[0].code);
 
     els.date.value = meta.today;
 
-    // Pre-fill from query params (e.g., clicking a free slot on /availability)
+    // Pre-fill from query params
     const qp = new URLSearchParams(window.location.search);
-    if (qp.get("service") && state.servicesMap[qp.get("service")]) els.service.value = qp.get("service");
+    if (qp.get("service") && state.servicesMap[qp.get("service")]) serviceCombo.setValue(qp.get("service"));
     if (qp.get("date")) els.date.value = qp.get("date");
     if (qp.get("time")) {
       const exists = Array.from(els.startTime.options).some((o) => o.value === qp.get("time"));
@@ -638,23 +650,14 @@
     if (qp.get("tool_category")) els.toolCat.value = qp.get("tool_category");
 
     updateServiceFields();
-    if (qp.get("machine_id")) {
-      // keep preferred id across first check
-      els.machine.innerHTML = `<option value="${qp.get("machine_id")}" selected>Selected unit</option>`;
-    }
 
     // Wire events
-    els.service.addEventListener("change", () => {
-      els.machine.value = "";
-      updateServiceFields();
-      scheduleCheck();
-    });
     els.acres.addEventListener("input", () => {
       const svc = currentService();
       if (svc && svc.pricing_unit === "acre") els.qty.value = els.acres.value;
       scheduleCheck();
     });
-    [els.date, els.startTime, els.days, els.hours, els.qty, els.toolCat, els.machine].forEach((el) => {
+    [els.date, els.startTime, els.days, els.hours, els.qty, els.toolCat].forEach((el) => {
       el.addEventListener("change", scheduleCheck);
       el.addEventListener("input", scheduleCheck);
     });
@@ -663,7 +666,7 @@
     });
     document.getElementById("booking-form").addEventListener("submit", submitBooking);
 
-    await Promise.all([runAvailabilityCheck(), loadMyBookings(), loadMyBill(), loadShop()]);
+    await Promise.all([runAvailabilityCheck(), loadMyBookings(), loadMyBill()]);
   }
 
   init().catch((err) => Dharti.toast(err.message, "error"));

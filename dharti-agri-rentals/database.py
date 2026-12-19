@@ -206,30 +206,6 @@ CREATE TABLE IF NOT EXISTS worker_jobs (
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
-CREATE TABLE IF NOT EXISTS shop_items (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    code TEXT NOT NULL UNIQUE,
-    name TEXT NOT NULL,
-    category TEXT NOT NULL DEFAULT 'supplies',
-    unit TEXT NOT NULL DEFAULT 'piece',
-    price REAL NOT NULL CHECK (price >= 0),
-    stock INTEGER NOT NULL DEFAULT 50,
-    description TEXT NOT NULL DEFAULT ''
-);
-
-CREATE TABLE IF NOT EXISTS shop_orders (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    order_code TEXT NOT NULL UNIQUE,
-    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    item_id INTEGER NOT NULL REFERENCES shop_items(id),
-    quantity INTEGER NOT NULL DEFAULT 1 CHECK (quantity >= 1),
-    unit_price REAL NOT NULL,
-    total_amount REAL NOT NULL,
-    payment_method TEXT NOT NULL DEFAULT 'COD' CHECK (payment_method IN ('UPI', 'COD')),
-    status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'delivered', 'cancelled')),
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-);
-
 CREATE TABLE IF NOT EXISTS calls (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     call_sid TEXT UNIQUE,
@@ -378,6 +354,9 @@ def _migrate_constraints(conn: sqlite3.Connection) -> None:
         ("whatsapp_consent", "INTEGER NOT NULL DEFAULT 0"),
     ])
 
+    conn.execute("DROP TABLE IF EXISTS shop_orders")
+    conn.execute("DROP TABLE IF EXISTS shop_items")
+
     machines_sql = _table_sql(conn, "machines")
     if machines_sql and "CHECK (category IN" in machines_sql:
         conn.execute("PRAGMA foreign_keys = OFF")
@@ -419,6 +398,9 @@ def _migrate_constraints(conn: sqlite3.Connection) -> None:
         ("sms_consent", "INTEGER NOT NULL DEFAULT 0"),
         ("whatsapp_consent", "INTEGER NOT NULL DEFAULT 0"),
     ])
+
+    conn.execute("DROP TABLE IF EXISTS shop_orders")
+    conn.execute("DROP TABLE IF EXISTS shop_items")
 
     sms_sql = _table_sql(conn, "sms_messages")
     if sms_sql and ("'not_sent'" not in sms_sql or "'delivered'" not in sms_sql):

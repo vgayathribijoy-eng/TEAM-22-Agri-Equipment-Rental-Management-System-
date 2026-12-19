@@ -12,8 +12,6 @@
     submitBtn: document.getElementById("w-submit-btn"),
     openJobsWrap: document.getElementById("w-open-jobs-wrap"),
     myJobsWrap: document.getElementById("w-my-jobs-wrap"),
-    shopItemsWrap: document.getElementById("w-shop-items-wrap"),
-    shopOrdersWrap: document.getElementById("w-shop-orders-wrap"),
   };
 
   async function loadDashboard() {
@@ -65,37 +63,6 @@
         </tbody>
       </table>`;
     }
-
-    // Shop items
-    els.shopItemsWrap.innerHTML = `<table>
-      <thead><tr><th>Item</th><th>Category</th><th class="num">Price</th><th class="num">Stock</th><th>Buy</th></tr></thead>
-      <tbody>
-        ${data.shop_items.map((it) => `<tr>
-          <td><strong>${Dharti.esc(it.name)}</strong><br><span class="field-hint">${Dharti.esc(it.description)}</span></td>
-          <td><span class="badge badge-slate">${Dharti.esc(it.category)}</span></td>
-          <td class="num"><strong>${Dharti.inr(it.price)}</strong> / ${Dharti.esc(it.unit)}</td>
-          <td class="num">${it.stock}</td>
-          <td>
-            <div class="flex gap-1" style="align-items:center;">
-              <input type="number" id="w-shop-qty-${it.id}" min="1" max="${it.stock}" value="1" style="width:62px;" />
-              <button type="button" class="btn btn-primary btn-sm" onclick="workerBuyItem(${it.id})" ${it.stock < 1 ? "disabled" : ""}>Buy</button>
-            </div>
-          </td>
-        </tr>`).join("")}
-      </tbody>
-    </table>`;
-
-    // Shop orders
-    if (!data.my_orders.length) {
-      els.shopOrdersWrap.innerHTML = `<div class="empty-state">No purchases yet.</div>`;
-    } else {
-      els.shopOrdersWrap.innerHTML = data.my_orders.map((o) => `
-        <div style="padding:8px 0;border-bottom:1px solid var(--border);font-size:0.86rem;">
-          <div class="flex-between"><strong>${Dharti.esc(o.item_name)} × ${o.quantity}</strong><strong>${Dharti.inr(o.total_amount)}</strong></div>
-          <div class="field-hint">${Dharti.esc(o.order_code)} • ${Dharti.esc(o.payment_method)} • ${Dharti.esc(o.created_at)}</div>
-        </div>
-      `).join("");
-    }
   }
 
   window.selectWorkerJob = function (jobId, jobDate) {
@@ -109,21 +76,6 @@
     try {
       await Dharti.api(`/api/worker/jobs/${id}/cancel`, { method: "POST" });
       Dharti.toast("Job entry cancelled.", "success");
-      await loadDashboard();
-    } catch (err) {
-      Dharti.toast(err.message, "error");
-    }
-  };
-
-  window.workerBuyItem = async function (itemId) {
-    const qtyEl = document.getElementById(`w-shop-qty-${itemId}`);
-    const qty = Number((qtyEl && qtyEl.value) || 1);
-    try {
-      const res = await Dharti.api("/api/shop/orders", {
-        method: "POST",
-        body: { item_id: itemId, quantity: qty, payment_method: "COD" },
-      });
-      Dharti.toast(res.message, "success");
       await loadDashboard();
     } catch (err) {
       Dharti.toast(err.message, "error");

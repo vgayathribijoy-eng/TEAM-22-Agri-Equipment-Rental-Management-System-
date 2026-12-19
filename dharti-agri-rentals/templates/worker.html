@@ -6,7 +6,7 @@
   <div class="page-header">
     <div>
       <h1>Worker Dashboard</h1>
-      <p>Welcome, <strong>{{ user.name }}</strong> ({{ user.phone }}) • Workers are also customers: you can join jobs, rent machines, or buy supplies.</p>
+      <p>Welcome, <strong>{{ user.name }}</strong> ({{ user.phone }}) • Workers are also customers and can rent machines anytime.</p>
     </div>
     <div class="flex gap-1">
       <a href="/customer" class="btn btn-outline btn-sm">Rent Machine (Customer View)</a>
@@ -21,7 +21,6 @@
   <div class="tabs">
     <button type="button" class="tab-btn active" data-tab="w-tab-join">Join Any Job</button>
     <button type="button" class="tab-btn" data-tab="w-tab-my">My Joined Jobs</button>
-    <button type="button" class="tab-btn" data-tab="w-tab-shop">Buy Farm Stuff (Customer)</button>
   </div>
 
   <!-- TAB 1: JOIN ANY JOB -->
@@ -69,20 +68,6 @@
     <div class="card">
       <h2 class="card-title">My Joined Jobs &amp; Submitted Hours</h2>
       <div id="w-my-jobs-wrap" class="table-wrap"><div class="empty-state">Loading your jobs...</div></div>
-    </div>
-  </div>
-
-  <!-- TAB 3: BUY FARM STUFF (CUSTOMER) -->
-  <div id="w-tab-shop" class="tab-panel">
-    <div class="grid-2" style="grid-template-columns:1.25fr 0.85fr;align-items:start;">
-      <div class="card">
-        <h2 class="card-title">Buy Farm Supplies &amp; Equipment</h2>
-        <div id="w-shop-items-wrap" class="table-wrap"><div class="empty-state">Loading items...</div></div>
-      </div>
-      <div class="card">
-        <h2 class="card-title">My Orders</h2>
-        <div id="w-shop-orders-wrap"><div class="empty-state">Loading your orders...</div></div>
-      </div>
     </div>
   </div>
 </div>

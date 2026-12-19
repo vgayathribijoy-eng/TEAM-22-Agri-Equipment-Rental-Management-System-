@@ -20,7 +20,6 @@
     <button type="button" class="tab-btn active" data-tab="tab-book">Book a Machine</button>
     <button type="button" class="tab-btn" data-tab="tab-bookings">My Bookings</button>
     <button type="button" class="tab-btn" data-tab="tab-bill">My Consolidated Bill</button>
-    <button type="button" class="tab-btn" data-tab="tab-shop">Buy Farm Supplies</button>
   </div>
 
   <!-- TAB 1: BOOKING WIZARD -->
@@ -63,8 +62,13 @@
             <input id="b-acres" type="number" step="0.5" min="0.5" value="3" required />
           </div>
           <div class="form-group">
-            <label for="b-service">Machine / Service *</label>
-            <select id="b-service" required></select>
+            <label for="b-service-search">Machine / Service *</label>
+            <div class="combo-wrap">
+              <input id="b-service-search" type="search" autocomplete="off" placeholder="Click or search machine / service..." required />
+              <span class="combo-caret">&#9662;</span>
+              <input id="b-service" type="hidden" required />
+              <div id="b-service-menu" class="combo-menu"></div>
+            </div>
           </div>
 
           <div class="form-group" id="tool-cat-group" style="display:none;">
@@ -97,12 +101,6 @@
             <label for="b-qty" id="b-qty-label">Total Billable Units</label>
             <input id="b-qty" type="number" step="0.01" min="0.25" value="3" />
             <span class="field-hint" id="b-qty-hint">Auto-calculated</span>
-          </div>
-          <div class="form-group">
-            <label for="b-machine">Choose Specific Unit (optional)</label>
-            <select id="b-machine">
-              <option value="">Auto-assign first available unit</option>
-            </select>
           </div>
 
           <div class="form-group full">
@@ -191,20 +189,6 @@
   <div id="tab-bill" class="tab-panel">
     <div class="card" id="my-bill-wrap">
       <div class="empty-state">Loading your clear consolidated bill...</div>
-    </div>
-  </div>
-
-  <!-- TAB 4: BUY FARM SUPPLIES -->
-  <div id="tab-shop" class="tab-panel">
-    <div class="grid-2" style="grid-template-columns:1.25fr 0.85fr;align-items:start;">
-      <div class="card">
-        <h2 class="card-title">Buy Farm Supplies &amp; Parts</h2>
-        <div id="shop-items-wrap" class="table-wrap"><div class="empty-state">Loading items...</div></div>
-      </div>
-      <div class="card">
-        <h2 class="card-title">My Supply Orders</h2>
-        <div id="shop-orders-wrap"><div class="empty-state">Loading your orders...</div></div>
-      </div>
     </div>
   </div>
 </div>

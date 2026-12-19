@@ -191,8 +191,6 @@
       wrap.innerHTML = `<div class="empty-state">No running costs recorded yet.</div>`;
       return;
     }
-    state.bookingsById = {};
-    data.bookings.forEach((b) => { state.bookingsById[b.id] = b; });
     wrap.innerHTML = `<table>
       <thead><tr><th>Date</th><th>Machine</th><th>Category</th><th>Description</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>

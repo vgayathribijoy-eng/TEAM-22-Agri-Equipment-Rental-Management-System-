@@ -1446,3 +1446,58 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   .card, .bill-sheet { box-shadow: none; border: 1px solid #ccc; }
   .tab-panel { display: block !important; }
 }
+
+/* Single-box searchable dropdown combobox */
+.combo-wrap {
+  position: relative;
+  width: 100%;
+}
+.combo-wrap input[type="search"],
+.combo-wrap input[type="text"] {
+  padding-right: 30px;
+}
+.combo-caret {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.combo-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  background: var(--card);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.16);
+  max-height: 240px;
+  overflow-y: auto;
+  z-index: 60;
+  display: none;
+}
+.combo-menu.open {
+  display: block;
+}
+.combo-item {
+  padding: 9px 12px;
+  cursor: pointer;
+  font-size: 0.88rem;
+  border-bottom: 1px solid var(--border);
+}
+.combo-item:last-child {
+  border-bottom: none;
+}
+.combo-item:hover,
+.combo-item.active {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.combo-empty {
+  padding: 10px 12px;
+  font-size: 0.85rem;
+  color: var(--text-muted);
+}
