@@ -282,7 +282,6 @@ CREATE TABLE IF NOT EXISTS expenses (
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
-<<<<<<< HEAD
 CREATE TABLE IF NOT EXISTS sms_messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
@@ -297,12 +296,6 @@ CREATE TABLE IF NOT EXISTS sms_messages (
     status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'queued', 'failed')),
     provider_ref TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-=======
--- 8. Schedule Configuration (Working Days, Working Hours, Slots, Blocked Dates)
-CREATE TABLE IF NOT EXISTS schedule_config (
-    key TEXT PRIMARY KEY,
-    value TEXT NOT NULL
->>>>>>> 4133cb0 (feat: change in the ui and features)
 );
 
 CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(booking_date, end_date);
@@ -320,78 +313,6 @@ CREATE INDEX IF NOT EXISTS idx_notif_recipient ON notifications(recipient_user_i
 """
 
 
-<<<<<<< HEAD
-=======
-def default_schedule_config() -> dict:
-    slots = []
-    for h in range(6, 20):
-        for m in ("00", "30"):
-            slots.append({"time": f"{h:02d}:{m}", "enabled": True})
-    return {
-        "working_days": {str(i): True for i in range(7)},  # 0=Mon .. 6=Sun
-        "working_hours": {"start": "06:00", "end": "20:00"},
-        "time_slots": slots,
-        "blocked_dates": [],
-    }
-
-
-def get_schedule_config(conn: sqlite3.Connection) -> dict:
-    cfg = default_schedule_config()
-    try:
-        rows = conn.execute("SELECT key, value FROM schedule_config").fetchall()
-    except sqlite3.OperationalError:
-        return cfg
-    for r in rows:
-        try:
-            cfg[r["key"]] = json.loads(r["value"])
-        except (ValueError, TypeError):
-            pass
-    return cfg
-
-
-def save_schedule_config(conn: sqlite3.Connection, key: str, value) -> None:
-    conn.execute(
-        """
-        INSERT INTO schedule_config (key, value) VALUES (?, ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        (key, json.dumps(value)),
-    )
-
-
-CATEGORY_PREFIX = {
-    "tractor": "TR",
-    "seed_drill": "SD",
-    "combine_harvester": "CH",
-    "straw_reaper": "SR",
-    "battery_sprayer": "BS",
-    "water_pump": "WP",
-}
-
-CATEGORY_SERVICE_CODE = {
-    "tractor": "tractor_rotavator",
-    "seed_drill": "seed_drill",
-    "combine_harvester": "combine_harvester",
-    "straw_reaper": "straw_reaper",
-    "battery_sprayer": "small_tools",
-    "water_pump": "small_tools",
-}
-
-
-def next_machine_ids(conn: sqlite3.Connection, category: str) -> tuple[int, str]:
-    """Return (next_uid, next_category_unit_code) e.g. (30, 'TR-09')."""
-    max_uid = conn.execute("SELECT COALESCE(MAX(uid), 0) FROM machines").fetchone()[0]
-    prefix = CATEGORY_PREFIX.get(category, "MC")
-    rows = conn.execute("SELECT unit_code FROM machines WHERE category = ?", (category,)).fetchall()
-    max_num = 0
-    for r in rows:
-        parts = str(r["unit_code"]).split("-")
-        if len(parts) == 2 and parts[1].isdigit():
-            max_num = max(max_num, int(parts[1]))
-    return int(max_uid) + 1, f"{prefix}-{max_num + 1:02d}"
-
-
->>>>>>> 4133cb0 (feat: change in the ui and features)
 def init_db() -> None:
     conn = get_connection()
     try:
