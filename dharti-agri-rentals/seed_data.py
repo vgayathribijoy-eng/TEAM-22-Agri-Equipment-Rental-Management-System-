@@ -1,5 +1,6 @@
 """Seed realistic Indore-area data for Dharti Agri Rentals (idempotent)."""
 
+import os
 from datetime import date, timedelta
 from werkzeug.security import generate_password_hash
 
@@ -222,6 +223,40 @@ def ensure_worker_and_shop_seed(conn) -> None:
     conn.commit()
 
 
+def ensure_executive_account(conn) -> None:
+    """Idempotently create the initial Executive account from env vars (dev fallback if unset)."""
+    existing = conn.execute(
+        "SELECT id FROM users WHERE role = 'executive' LIMIT 1"
+    ).fetchone()
+    if existing:
+        return
+
+    exec_email = os.environ.get("EXECUTIVE_EMAIL", "executive@dharti.in").strip().lower()
+    exec_username = os.environ.get("EXECUTIVE_USERNAME", "executive").strip() or "executive"
+    exec_phone = os.environ.get("EXECUTIVE_PHONE", "9826000003").strip() or "9826000003"
+    exec_name = os.environ.get("EXECUTIVE_NAME", "Priya Nair (Executive)").strip() or "Priya Nair (Executive)"
+    exec_password = os.environ.get("EXECUTIVE_PASSWORD", "exec123").strip() or "exec123"
+
+    v_row = conn.execute("SELECT id FROM villages ORDER BY id LIMIT 1").fetchone()
+    default_vid = v_row["id"] if v_row else None
+
+    if not conn.execute(
+        "SELECT 1 FROM users WHERE lower(username) = lower(?) OR phone = ? OR (email != '' AND lower(email) = ?)",
+        (exec_username, exec_phone, exec_email),
+    ).fetchone():
+        conn.execute(
+            """
+            INSERT INTO users (
+                username, phone, email, name, role, village_id,
+                preferred_language, password_hash
+            )
+            VALUES (?, ?, ?, ?, 'executive', ?, 'Malayalam', ?)
+            """,
+            (exec_username, exec_phone, exec_email, exec_name, default_vid, generate_password_hash(exec_password)),
+        )
+        conn.commit()
+
+
 def seed_database() -> None:
     init_db()
     conn = get_connection()
@@ -229,6 +264,7 @@ def seed_database() -> None:
         already = conn.execute("SELECT COUNT(*) AS cnt FROM villages").fetchone()["cnt"]
         if already > 0:
             ensure_worker_and_shop_seed(conn)
+            ensure_executive_account(conn)
             return
 
         # 1. Villages (40)
@@ -604,6 +640,7 @@ def seed_database() -> None:
 
         conn.commit()
         ensure_worker_and_shop_seed(conn)
+        ensure_executive_account(conn)
     finally:
         conn.close()
 

@@ -18,7 +18,9 @@
       <div class="flex gap-1" style="flex-wrap:wrap;align-items:center;">
         <span id="cc-telephony-badge" class="badge badge-amber">Telephony: Checking...</span>
         <button type="button" id="cc-connect-voice" class="btn btn-primary btn-sm" disabled>Connect Live Phone</button>
-        <a href="/availability" class="btn btn-outline btn-sm">Live Schedule</a>
+        {% if user.role == 'admin' %}
+          <a href="/admin" class="btn btn-outline btn-sm">Admin Console</a>
+        {% endif %}
       </div>
     </div>
 

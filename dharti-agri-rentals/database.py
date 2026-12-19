@@ -1,4 +1,4 @@
-"""SQLite database connection and relational schema for Dharti Agri Rentals."""
+"""SQLite database connection, relational schema, and safe migrations for Dharti Agri Rentals."""
 
 import os
 import sqlite3
@@ -41,8 +41,13 @@ CREATE TABLE IF NOT EXISTS users (
     phone TEXT NOT NULL UNIQUE,
     email TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('customer', 'worker', 'admin', 'owner')),
+    role TEXT NOT NULL CHECK (role IN ('customer', 'worker', 'executive', 'admin', 'owner')),
     village_id INTEGER REFERENCES villages(id),
+    address TEXT NOT NULL DEFAULT '',
+    district TEXT NOT NULL DEFAULT '',
+    panchayat TEXT NOT NULL DEFAULT '',
+    pin_code TEXT NOT NULL DEFAULT '',
+    preferred_language TEXT NOT NULL DEFAULT 'Hindi',
     password_hash TEXT NOT NULL,
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
@@ -123,6 +128,12 @@ CREATE TABLE IF NOT EXISTS bookings (
     upi_ref TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'confirmed' CHECK (status IN ('confirmed', 'in_progress', 'completed', 'cancelled')),
     field_notes TEXT NOT NULL DEFAULT '',
+    address TEXT NOT NULL DEFAULT '',
+    district TEXT NOT NULL DEFAULT '',
+    panchayat TEXT NOT NULL DEFAULT '',
+    pin_code TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'web',
+    call_id INTEGER,
     sms_sent_at TEXT,
     reminder_count INTEGER NOT NULL DEFAULT 0,
     last_reminder_at TEXT,
@@ -166,10 +177,16 @@ CREATE TABLE IF NOT EXISTS sms_messages (
         'booking_confirmation', 'payment_reminder', 'payment_receipt', 'status_update'
     )),
     message_hindi TEXT NOT NULL,
+    source_language TEXT NOT NULL DEFAULT 'English/Hindi',
+    target_language TEXT NOT NULL DEFAULT 'Hindi',
     gateway TEXT NOT NULL DEFAULT 'simulator',
-    status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN ('sent', 'queued', 'failed')),
+    status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN (
+        'sent', 'queued', 'delivered', 'undelivered', 'failed', 'not_sent'
+    )),
     provider_ref TEXT NOT NULL DEFAULT '',
-    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    error_message TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS worker_jobs (
@@ -209,6 +226,29 @@ CREATE TABLE IF NOT EXISTS shop_orders (
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
+CREATE TABLE IF NOT EXISTS calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    call_sid TEXT UNIQUE,
+    direction TEXT NOT NULL DEFAULT 'inbound' CHECK (direction IN ('inbound', 'outbound')),
+    farmer_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    caller_phone TEXT NOT NULL,
+    caller_name TEXT NOT NULL DEFAULT 'Unknown Farmer',
+    to_number TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'ringing' CHECK (status IN (
+        'ringing', 'in_progress', 'completed', 'missed', 'rejected',
+        'no_answer', 'busy', 'failed', 'callback_requested'
+    )),
+    source TEXT NOT NULL DEFAULT 'twilio' CHECK (source IN ('twilio', 'demo')),
+    is_simulated INTEGER NOT NULL DEFAULT 0,
+    duration_seconds INTEGER NOT NULL DEFAULT 0,
+    booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
+    handled_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    notes TEXT NOT NULL DEFAULT '',
+    answered_at TEXT,
+    ended_at TEXT,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(booking_date, end_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_machine ON bookings(machine_id, booking_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_tractor ON bookings(coupled_tractor_id, booking_date);
@@ -220,65 +260,195 @@ CREATE INDEX IF NOT EXISTS idx_expenses_date ON expenses(expense_date);
 CREATE INDEX IF NOT EXISTS idx_expenses_machine ON expenses(machine_id);
 CREATE INDEX IF NOT EXISTS idx_sms_booking ON sms_messages(booking_id);
 CREATE INDEX IF NOT EXISTS idx_sms_recipient ON sms_messages(recipient_user_id);
+CREATE INDEX IF NOT EXISTS idx_calls_status ON calls(status);
+CREATE INDEX IF NOT EXISTS idx_calls_phone ON calls(caller_phone);
+CREATE INDEX IF NOT EXISTS idx_calls_created ON calls(created_at);
 """
 
 
+def _table_columns(conn: sqlite3.Connection, table_name: str) -> set[str]:
+    return {r["name"] for r in conn.execute(f"PRAGMA table_info({table_name})").fetchall()}
+
+
+def _table_sql(conn: sqlite3.Connection, table_name: str) -> str:
+    row = conn.execute(
+        "SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table_name,)
+    ).fetchone()
+    return row["sql"] if row and row["sql"] else ""
+
+
+def _add_missing_columns(conn: sqlite3.Connection, table_name: str, columns: list[tuple[str, str]]) -> None:
+    existing = _table_columns(conn, table_name)
+    for col_name, col_def in columns:
+        if col_name not in existing:
+            conn.execute(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_def}")
+
+
 def _migrate_constraints(conn: sqlite3.Connection) -> None:
-    """Upgrade legacy CHECK constraints on users (add worker) and machines (custom categories)."""
-    users_sql = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='users'"
-    ).fetchone()
-    if users_sql and "'worker'" not in (users_sql["sql"] or ""):
+    """Safely upgrade legacy CHECK constraints & add Call Center columns without deleting rows."""
+    users_sql = _table_sql(conn, "users")
+    if "'worker'" not in users_sql or "'executive'" not in users_sql:
         conn.execute("PRAGMA foreign_keys = OFF")
-        conn.executescript("""
-            BEGIN;
-            CREATE TABLE users_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                username TEXT UNIQUE,
-                phone TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL,
-                role TEXT NOT NULL CHECK (role IN ('customer', 'worker', 'admin', 'owner')),
-                village_id INTEGER REFERENCES villages(id),
-                password_hash TEXT NOT NULL,
-                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-            );
-            INSERT INTO users_new (id, username, phone, name, role, village_id, password_hash, created_at)
-            SELECT id, username, phone, name, role, village_id, password_hash, created_at FROM users;
-            DROP TABLE users;
-            ALTER TABLE users_new RENAME TO users;
-            COMMIT;
-        """)
-        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            conn.execute("BEGIN")
+            conn.execute("""
+                CREATE TABLE users_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    username TEXT UNIQUE,
+                    phone TEXT NOT NULL UNIQUE,
+                    email TEXT NOT NULL DEFAULT '',
+                    name TEXT NOT NULL,
+                    role TEXT NOT NULL CHECK (role IN ('customer', 'worker', 'executive', 'admin', 'owner')),
+                    village_id INTEGER REFERENCES villages(id),
+                    address TEXT NOT NULL DEFAULT '',
+                    district TEXT NOT NULL DEFAULT '',
+                    panchayat TEXT NOT NULL DEFAULT '',
+                    pin_code TEXT NOT NULL DEFAULT '',
+                    preferred_language TEXT NOT NULL DEFAULT 'Hindi',
+                    password_hash TEXT NOT NULL,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+                )
+            """)
+            existing_cols = _table_columns(conn, "users")
+            col = lambda name, default: name if name in existing_cols else f"{default} AS {name}"
+            conn.execute(f"""
+                INSERT INTO users_new (
+                    id, username, phone, email, name, role, village_id,
+                    address, district, panchayat, pin_code, preferred_language,
+                    password_hash, created_at
+                )
+                SELECT
+                    id, username, phone,
+                    {col('email', "''")},
+                    name, role, village_id,
+                    {col('address', "''")},
+                    {col('district', "''")},
+                    {col('panchayat', "''")},
+                    {col('pin_code', "''")},
+                    {col('preferred_language', "'Hindi'")},
+                    password_hash, created_at
+                FROM users
+            """)
+            conn.execute("DROP TABLE users")
+            conn.execute("ALTER TABLE users_new RENAME TO users")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
 
-    user_cols = {r["name"] for r in conn.execute("PRAGMA table_info(users)").fetchall()}
-    if "email" not in user_cols:
-        conn.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+    _add_missing_columns(conn, "users", [
+        ("email", "TEXT NOT NULL DEFAULT ''"),
+        ("address", "TEXT NOT NULL DEFAULT ''"),
+        ("district", "TEXT NOT NULL DEFAULT ''"),
+        ("panchayat", "TEXT NOT NULL DEFAULT ''"),
+        ("pin_code", "TEXT NOT NULL DEFAULT ''"),
+        ("preferred_language", "TEXT NOT NULL DEFAULT 'Hindi'"),
+    ])
 
-    machines_sql = conn.execute(
-        "SELECT sql FROM sqlite_master WHERE type='table' AND name='machines'"
-    ).fetchone()
-    if machines_sql and "CHECK (category IN" in (machines_sql["sql"] or ""):
+    machines_sql = _table_sql(conn, "machines")
+    if machines_sql and "CHECK (category IN" in machines_sql:
         conn.execute("PRAGMA foreign_keys = OFF")
-        conn.executescript("""
-            BEGIN;
-            CREATE TABLE machines_new (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                unit_code TEXT NOT NULL UNIQUE,
-                name TEXT NOT NULL,
-                category TEXT NOT NULL,
-                brand_model TEXT NOT NULL DEFAULT '',
-                deposit_amount REAL NOT NULL DEFAULT 0,
-                status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'maintenance', 'retired')),
-                notes TEXT NOT NULL DEFAULT '',
-                created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
-            );
-            INSERT INTO machines_new (id, unit_code, name, category, brand_model, deposit_amount, status, notes, created_at)
-            SELECT id, unit_code, name, category, brand_model, deposit_amount, status, notes, created_at FROM machines;
-            DROP TABLE machines;
-            ALTER TABLE machines_new RENAME TO machines;
-            COMMIT;
-        """)
-        conn.execute("PRAGMA foreign_keys = ON")
+        try:
+            conn.execute("BEGIN")
+            conn.execute("""
+                CREATE TABLE machines_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    unit_code TEXT NOT NULL UNIQUE,
+                    name TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    brand_model TEXT NOT NULL DEFAULT '',
+                    deposit_amount REAL NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'maintenance', 'retired')),
+                    notes TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+                )
+            """)
+            conn.execute("""
+                INSERT INTO machines_new (id, unit_code, name, category, brand_model, deposit_amount, status, notes, created_at)
+                SELECT id, unit_code, name, category, brand_model, deposit_amount, status, notes, created_at FROM machines
+            """)
+            conn.execute("DROP TABLE machines")
+            conn.execute("ALTER TABLE machines_new RENAME TO machines")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    _add_missing_columns(conn, "bookings", [
+        ("address", "TEXT NOT NULL DEFAULT ''"),
+        ("district", "TEXT NOT NULL DEFAULT ''"),
+        ("panchayat", "TEXT NOT NULL DEFAULT ''"),
+        ("pin_code", "TEXT NOT NULL DEFAULT ''"),
+        ("source", "TEXT NOT NULL DEFAULT 'web'"),
+        ("call_id", "INTEGER"),
+    ])
+
+    sms_sql = _table_sql(conn, "sms_messages")
+    if sms_sql and ("'not_sent'" not in sms_sql or "'delivered'" not in sms_sql):
+        conn.execute("PRAGMA foreign_keys = OFF")
+        try:
+            conn.execute("BEGIN")
+            conn.execute("""
+                CREATE TABLE sms_messages_new (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    booking_id INTEGER REFERENCES bookings(id) ON DELETE SET NULL,
+                    recipient_user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+                    recipient_phone TEXT NOT NULL,
+                    recipient_name TEXT NOT NULL,
+                    message_type TEXT NOT NULL CHECK (message_type IN (
+                        'booking_confirmation', 'payment_reminder', 'payment_receipt', 'status_update'
+                    )),
+                    message_hindi TEXT NOT NULL,
+                    source_language TEXT NOT NULL DEFAULT 'English/Hindi',
+                    target_language TEXT NOT NULL DEFAULT 'Hindi',
+                    gateway TEXT NOT NULL DEFAULT 'simulator',
+                    status TEXT NOT NULL DEFAULT 'sent' CHECK (status IN (
+                        'sent', 'queued', 'delivered', 'undelivered', 'failed', 'not_sent'
+                    )),
+                    provider_ref TEXT NOT NULL DEFAULT '',
+                    error_message TEXT NOT NULL DEFAULT '',
+                    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+                    updated_at TEXT
+                )
+            """)
+            existing_sms = _table_columns(conn, "sms_messages")
+            scol = lambda name, default: name if name in existing_sms else f"{default} AS {name}"
+            conn.execute(f"""
+                INSERT INTO sms_messages_new (
+                    id, booking_id, recipient_user_id, recipient_phone, recipient_name,
+                    message_type, message_hindi, source_language, target_language,
+                    gateway, status, provider_ref, error_message, created_at, updated_at
+                )
+                SELECT
+                    id, booking_id, recipient_user_id, recipient_phone, recipient_name,
+                    message_type, message_hindi,
+                    {scol('source_language', "'English/Hindi'")},
+                    {scol('target_language', "'Hindi'")},
+                    gateway, status, provider_ref,
+                    {scol('error_message', "''")},
+                    created_at,
+                    {scol('updated_at', 'created_at')}
+                FROM sms_messages
+            """)
+            conn.execute("DROP TABLE sms_messages")
+            conn.execute("ALTER TABLE sms_messages_new RENAME TO sms_messages")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sms_booking ON sms_messages(booking_id)")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_sms_recipient ON sms_messages(recipient_user_id)")
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.execute("PRAGMA foreign_keys = ON")
+
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_bookings_source ON bookings(source)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_status ON calls(status)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_phone ON calls(caller_phone)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_created ON calls(created_at)")
 
 
 def init_db() -> None:

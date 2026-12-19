@@ -37,13 +37,50 @@ from sms_service import (
     build_booking_confirmation_hindi,
     build_payment_receipt_hindi,
     build_payment_reminder_hindi,
+    detect_source_language,
     dispatch_hindi_sms,
+    get_sms_gateway_status,
 )
+from telephony_service import (
+    build_incoming_call_twiml,
+    build_reject_twiml,
+    end_twilio_call,
+    generate_voice_access_token,
+    get_telephony_config_status,
+    verify_twilio_signature,
+)
+
+
+def _load_env_file() -> None:
+    """Load .env inside dharti-agri-rentals/ using python-dotenv or stdlib fallback."""
+    env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env")
+    if not os.path.exists(env_path):
+        return
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(env_path)
+        return
+    except ImportError:
+        pass
+    with open(env_path, "r", encoding="utf-8") as fh:
+        for raw_line in fh:
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip().strip('"').strip("'")
+            if key and key not in os.environ:
+                os.environ[key] = val
+
+
+_load_env_file()
 
 app = Flask(__name__)
 app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dharti-agri-rentals-indore-secret-2026")
 app.config["SESSION_COOKIE_HTTPONLY"] = True
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["PERMANENT_SESSION_LIFETIME"] = timedelta(hours=12)
 
 DHARTI_UPI_ID = os.environ.get("DHARTI_UPI_ID", "dhartiagri@upi")
 DHARTI_UPI_NAME = os.environ.get("DHARTI_UPI_NAME", "Dharti Agri Rentals")
@@ -211,6 +248,8 @@ def home_for_role(role: str):
         return redirect(url_for("owner_page"))
     if role == "worker":
         return redirect(url_for("worker_page"))
+    if role == "executive":
+        return redirect(url_for("callcenter_page"))
     return redirect(url_for("customer_page"))
 
 
@@ -224,7 +263,15 @@ def login_page():
     user = current_user()
     if user and request.args.get("switch") != "1":
         return redirect(url_for("home_for_role", role=user["role"]))
-    return render_template("login.html", user=user)
+    return render_template("login.html", user=user, executive_mode=False)
+
+
+@app.route("/executive/login")
+def executive_login_page():
+    user = current_user()
+    if user and request.args.get("switch") != "1":
+        return redirect(url_for("home_for_role", role=user["role"]))
+    return render_template("login.html", user=user, executive_mode=True)
 
 
 @app.route("/customer")
@@ -249,6 +296,18 @@ def admin_page():
 @roles_required("owner", "admin")
 def owner_page():
     return render_template("owner.html", user=g.user)
+
+
+@app.route("/callcenter")
+@roles_required("executive", "admin")
+def callcenter_page():
+    return render_template("callcenter.html", user=g.user)
+
+
+@app.route("/executive")
+@roles_required("executive", "admin")
+def executive_redirect():
+    return redirect(url_for("callcenter_page"))
 
 
 @app.route("/bill/<int:customer_id>")
@@ -311,28 +370,47 @@ def api_login():
     data = request.get_json(silent=True) or {}
     identifier = str(data.get("identifier", "")).strip()
     password = str(data.get("password", ""))
+    portal = str(data.get("portal", "")).strip().lower()
+    next_url = str(data.get("next", "")).strip()
 
     if not identifier or not password:
-        return jsonify({"error": "Please enter your phone number/username and password."}), 400
+        return jsonify({"error": "Please enter your email, employee ID, or phone number and password."}), 400
 
     db = get_db()
     digits = normalize_phone(identifier)
     row = db.execute(
         """
         SELECT * FROM users
-        WHERE lower(username) = lower(?) OR phone = ? OR phone = ?
+        WHERE lower(username) = lower(?)
+           OR (email != '' AND lower(email) = lower(?))
+           OR phone = ?
+           OR (? != '' AND phone = ?)
         LIMIT 1
         """,
-        (identifier, identifier, digits),
+        (identifier, identifier, identifier, digits, digits),
     ).fetchone()
 
     if not row or not check_password_hash(row["password_hash"], password):
-        return jsonify({"error": "Invalid phone number/username or password."}), 401
+        return jsonify({"error": "Invalid email/ID or password."}), 401
 
+    if portal == "executive" and row["role"] not in ("executive", "admin"):
+        return jsonify({"error": "Access denied. This account does not have Executive Call Center permissions."}), 403
+
+    session.clear()
+    session.permanent = True
     session["user_id"] = row["id"]
     user = current_user()
-    redirects = {"customer": "/customer", "worker": "/worker", "admin": "/admin", "owner": "/owner"}
-    return jsonify({"user": user, "redirect": redirects.get(user["role"], "/")})
+    redirects = {
+        "customer": "/customer",
+        "worker": "/worker",
+        "executive": "/callcenter",
+        "admin": "/admin",
+        "owner": "/owner",
+    }
+    target = redirects.get(user["role"], "/")
+    if next_url.startswith("/") and not next_url.startswith("//"):
+        target = next_url
+    return jsonify({"user": user, "redirect": target})
 
 
 @app.post("/api/auth/logout")
@@ -2018,6 +2096,70 @@ def api_callcenter_overview():
         "telephony": get_telephony_config_status(),
         "sms_gateway": get_sms_gateway_status(),
     })
+
+
+@app.route("/api/admin/executives", methods=["GET", "POST"])
+@roles_required("admin")
+def api_admin_executives():
+    """Allow Admin to view and create additional Call Center Executive accounts."""
+    db = get_db()
+    if request.method == "GET":
+        rows = db.execute(
+            """
+            SELECT u.id, u.username, u.phone, u.email, u.name, u.role, u.created_at,
+                   v.name AS village_name
+            FROM users u
+            LEFT JOIN villages v ON v.id = u.village_id
+            WHERE u.role = 'executive'
+            ORDER BY u.id DESC
+            """
+        ).fetchall()
+        return jsonify({"executives": [dict(r) for r in rows]})
+
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "")).strip()
+    email = str(data.get("email", "")).strip().lower()
+    username = str(data.get("username", "")).strip()
+    phone = normalize_phone(data.get("phone", ""))
+    password = str(data.get("password", ""))
+    village_id = data.get("village_id")
+
+    if len(name) < 2:
+        return jsonify({"error": "Executive full name is required."}), 400
+    if not email or "@" not in email:
+        return jsonify({"error": "A valid executive email address is required."}), 400
+    if len(phone) != 10:
+        return jsonify({"error": "A valid 10-digit mobile number is required."}), 400
+    if len(password) < 4:
+        return jsonify({"error": "Password must be at least 4 characters."}), 400
+
+    if not username:
+        username = email.split("@")[0]
+
+    if db.execute(
+        "SELECT 1 FROM users WHERE phone = ? OR lower(username) = lower(?) OR (email != '' AND lower(email) = ?)",
+        (phone, username, email),
+    ).fetchone():
+        return jsonify({"error": "An account with this phone, username, or email already exists."}), 409
+
+    if not village_id:
+        v_row = db.execute("SELECT id FROM villages ORDER BY id LIMIT 1").fetchone()
+        village_id = v_row["id"] if v_row else None
+
+    cur = db.execute(
+        """
+        INSERT INTO users (
+            username, phone, email, name, role, village_id, preferred_language, password_hash
+        ) VALUES (?, ?, ?, ?, 'executive', ?, 'Malayalam', ?)
+        """,
+        (username, phone, email, name, int(village_id) if village_id else None, generate_password_hash(password)),
+    )
+    db.commit()
+    row = db.execute(
+        "SELECT id, username, phone, email, name, role, created_at FROM users WHERE id = ?",
+        (cur.lastrowid,),
+    ).fetchone()
+    return jsonify({"executive": dict(row), "message": "Executive account created successfully."}), 201
 
 
 @app.get("/api/callcenter/calls/live")

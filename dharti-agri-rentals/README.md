@@ -40,13 +40,19 @@ dharti-agri-rentals/
         └── callcenter.js   # Call Center real-time queue, lookup, booking & Hindi SMS UI
 ```
 
-## Login Credentials
-| Role | Phone / Username | Password | Landing Page |
+## Login Credentials & URLs
+- **General Login:** `http://127.0.0.1:5001/login`
+- **Executive Login:** `http://127.0.0.1:5001/executive/login` (or the **Executive Login** tab on `/login`)
+- **Executive Call Center Dashboard:** `http://127.0.0.1:5001/callcenter`
+
+| Role | Email / Username / Phone | Password | Landing Page |
 | --- | --- | --- | --- |
 | **Admin** (Full access + Call Center) | `admin` (or `9826000001`) | `admin123` | `/admin` |
 | **Owner** (Business reports & dues) | `owner` (or `9826000002`) | `owner123` | `/owner` |
-| **Executive** (Call Center Console) | `executive` (or `9826000003`) | `exec123` | `/callcenter` |
+| **Executive** (Call Center Console) | `executive@dharti.in` / `executive` / `9826000003` | `exec123` *(or `EXECUTIVE_PASSWORD` in `.env`)* | `/callcenter` |
 | **Customer** (Sample farmer — Ramesh Patel) | `9826111001` | `farmer123` | `/customer` |
+
+*(Administrators can also create additional Executive accounts from **Admin Console → + New Executive**.)*
 
 ## Run Locally (Single Server)
 ```powershell
