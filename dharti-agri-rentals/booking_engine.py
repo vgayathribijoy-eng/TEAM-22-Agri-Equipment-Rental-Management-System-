@@ -139,17 +139,18 @@ def get_day_availability_board(conn, target_date: str, service_code: str | None 
     machines = conn.execute("SELECT * FROM machines WHERE status != 'retired' ORDER BY category, unit_code").fetchall()
     operators = conn.execute("SELECT * FROM operators WHERE status != 'inactive' ORDER BY code").fetchall()
 
+    allowed_board_categories = ("tractor", "seed_drill", "combine_harvester", "battery_sprayer", "water_pump")
     machine_rows = []
     for m in machines:
         cat = m["category"]
+        if cat not in allowed_board_categories:
+            continue
         if service_code:
             if service_code == "tractor_rotavator" and cat != "tractor":
                 continue
             elif service_code == "seed_drill" and cat not in ("seed_drill", "tractor"):
                 continue
             elif service_code == "combine_harvester" and cat != "combine_harvester":
-                continue
-            elif service_code == "straw_reaper" and cat not in ("straw_reaper", "tractor"):
                 continue
             elif service_code == "small_tools" and cat not in ("battery_sprayer", "water_pump"):
                 continue
