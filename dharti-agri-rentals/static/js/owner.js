@@ -59,19 +59,19 @@
       const incW = Math.max(2, (c.income / maxVal) * (chartW - 20));
       const costW = Math.max(2, (c.running_cost / maxVal) * (chartW - 20));
       body += `
-        <text x="0" y="${y + 15}" font-size="12" font-weight="600" fill="#1c2420">${Dharti.esc(Dharti.categoryLabel(c.category))}</text>
-        <text x="0" y="${y + 30}" font-size="10.5" fill="#56635b">${c.jobs} job(s) • ${c.utilization_pct}% busy</text>
-        <rect x="${leftPad}" y="${y + 2}" width="${incW.toFixed(1)}" height="14" rx="3" fill="#1b4332"></rect>
-        <text x="${(leftPad + incW + 6).toFixed(1)}" y="${y + 13}" font-size="10.5" font-weight="700" fill="#1b4332">${Dharti.inr(c.income)}</text>
-        <rect x="${leftPad}" y="${y + 20}" width="${costW.toFixed(1)}" height="12" rx="3" fill="#d97706"></rect>
-        <text x="${(leftPad + costW + 6).toFixed(1)}" y="${y + 30}" font-size="10" fill="#92400e">${Dharti.inr(c.running_cost)}</text>
+        <text x="0" y="${y + 15}" font-size="12" font-weight="600" fill="var(--text)">${Dharti.esc(Dharti.categoryLabel(c.category))}</text>
+        <text x="0" y="${y + 30}" font-size="10.5" fill="var(--text-muted)">${c.jobs} job(s) • ${c.utilization_pct}% busy</text>
+        <rect x="${leftPad}" y="${y + 2}" width="${incW.toFixed(1)}" height="14" rx="3" fill="var(--chart-income)"></rect>
+        <text x="${(leftPad + incW + 6).toFixed(1)}" y="${y + 13}" font-size="10.5" font-weight="700" fill="var(--chart-income)">${Dharti.inr(c.income)}</text>
+        <rect x="${leftPad}" y="${y + 20}" width="${costW.toFixed(1)}" height="12" rx="3" fill="var(--chart-cost)"></rect>
+        <text x="${(leftPad + costW + 6).toFixed(1)}" y="${y + 30}" font-size="10" fill="var(--chart-cost-text)">${Dharti.inr(c.running_cost)}</text>
       `;
     });
 
     el.innerHTML = `
       <div class="legend-row" style="margin-bottom:8px;">
-        <span><span class="legend-dot" style="background:#1b4332;"></span>Rental Income</span>
-        <span><span class="legend-dot" style="background:#d97706;"></span>Running Cost</span>
+        <span><span class="legend-dot" style="background:var(--chart-income);"></span>Rental Income</span>
+        <span><span class="legend-dot" style="background:var(--chart-cost);"></span>Running Cost</span>
       </div>
       <svg viewBox="0 0 ${leftPad + chartW + 70} ${svgH}" width="100%" style="max-height:360px;">${body}</svg>
     `;
@@ -94,9 +94,9 @@
       const y = idx * rowH + 6;
       const w = Math.max(4, (v.amount_owed / maxVal) * chartW);
       return `
-        <text x="0" y="${y + 18}" font-size="12" font-weight="600" fill="#1c2420">${Dharti.esc(v.village_name)}</text>
-        <rect x="${leftPad}" y="${y + 5}" width="${w.toFixed(1)}" height="18" rx="4" fill="#dc2626"></rect>
-        <text x="${(leftPad + w + 6).toFixed(1)}" y="${y + 18}" font-size="11" font-weight="700" fill="#991b1b">${Dharti.inr(v.amount_owed)}</text>
+        <text x="0" y="${y + 18}" font-size="12" font-weight="600" fill="var(--text)">${Dharti.esc(v.village_name)}</text>
+        <rect x="${leftPad}" y="${y + 5}" width="${w.toFixed(1)}" height="18" rx="4" fill="var(--chart-owed)"></rect>
+        <text x="${(leftPad + w + 6).toFixed(1)}" y="${y + 18}" font-size="11" font-weight="700" fill="var(--chart-owed-text)">${Dharti.inr(v.amount_owed)}</text>
       `;
     }).join("");
 
