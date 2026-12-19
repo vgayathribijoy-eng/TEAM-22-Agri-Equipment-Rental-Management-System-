@@ -3,13 +3,125 @@
 from datetime import date, timedelta
 from werkzeug.security import generate_password_hash
 
-from database import (
-    SERVICE_TYPES_BY_CODE,
-    VILLAGES_BY_NAME,
-    get_connection,
-    init_db,
-)
+from database import get_connection, init_db
 from sms_service import build_booking_confirmation_hindi, build_payment_reminder_hindi
+
+
+VILLAGES = [
+    ("Sanwer", "Sanwer", 28, 45),
+    ("Depalpur", "Depalpur", 42, 42),
+    ("Hatod", "Hatod", 18, 38),
+    ("Rau", "Indore", 12, 34),
+    ("Mhow", "Mhow", 23, 36),
+    ("Kampel", "Indore", 22, 40),
+    ("Betma", "Depalpur", 30, 35),
+    ("Simrol", "Mhow", 21, 32),
+    ("Khudel", "Indore", 16, 30),
+    ("Mangliya", "Indore", 15, 29),
+    ("Kanadiya", "Indore", 11, 28),
+    ("Bicholi Hapsi", "Indore", 10, 26),
+    ("Palda", "Indore", 9, 25),
+    ("Lasudia", "Indore", 10, 28),
+    ("Kshipra", "Sanwer", 31, 34),
+    ("Dakachiya", "Sanwer", 26, 31),
+    ("Gautampura", "Depalpur", 48, 37),
+    ("Rangwasa", "Indore", 13, 30),
+    ("Pigdambar", "Mhow", 14, 27),
+    ("Bijalpur", "Indore", 9, 24),
+    ("Barlai", "Sanwer", 34, 33),
+    ("Chandrawatiganj", "Sanwer", 37, 30),
+    ("Dharnawad", "Sanwer", 29, 28),
+    ("Pedmi", "Indore", 24, 31),
+    ("Tillor Khurd", "Indore", 20, 29),
+    ("Tillor Buzurg", "Indore", 22, 30),
+    ("Asrawad Khurd", "Indore", 14, 26),
+    ("Limbodi", "Indore", 8, 22),
+    ("Morod", "Indore", 15, 28),
+    ("Machal", "Indore", 17, 29),
+    ("Hatuniya", "Depalpur", 36, 32),
+    ("Jamli", "Mhow", 27, 28),
+    ("Kevadiya", "Depalpur", 39, 27),
+    ("Solsinda", "Sanwer", 33, 31),
+    ("Kelod Kartal", "Indore", 13, 25),
+    ("Kishanganj", "Mhow", 25, 30),
+    ("Manpur", "Mhow", 44, 28),
+    ("Jaitpura", "Sanwer", 30, 26),
+    ("Panod", "Indore", 23, 25),
+    ("Bavliya Khurd", "Indore", 19, 24),
+]
+
+SERVICE_TYPES = [
+    (
+        "tractor_rotavator",
+        "Tractor + Rotavator",
+        "ट्रैक्टर + रोटावेटर",
+        "Breaks up soil with rotavator, includes tractor, operator and diesel to prepare field for sowing.",
+        "hour",
+        1000,
+        0,
+        1,
+        0,
+        1.0,
+        "tractor",
+        1,
+    ),
+    (
+        "seed_drill",
+        "Seed Drill",
+        "सीड ड्रिल",
+        "Sows soybean or wheat in straight rows at the right depth, pulled by our tractor with an operator.",
+        "acre",
+        900,
+        0,
+        1,
+        1,
+        0.75,
+        "seed_drill",
+        1,
+    ),
+    (
+        "combine_harvester",
+        "Combine Harvester",
+        "कंबाइन हार्वेस्टर",
+        "Cuts, threshes and cleans soybean or wheat crop in one pass, with a trained operator.",
+        "acre",
+        2000,
+        0,
+        1,
+        0,
+        0.6,
+        "combine_harvester",
+        1,
+    ),
+    (
+        "small_tools",
+        "Small Tools",
+        "छोटे उपकरण (स्प्रेयर / पंप)",
+        "Battery sprayers and water pumps taken home against a refundable security deposit.",
+        "day",
+        300,
+        500,
+        0,
+        0,
+        14.0,
+        "battery_sprayer",
+        1,
+    ),
+    (
+        "straw_reaper",
+        "Straw Reaper",
+        "स्ट्रॉ रीपर (भूसा मशीन)",
+        "Collects wheat straw and makes clean bhusa after harvest, pulled by our tractor with operator.",
+        "acre",
+        700,
+        0,
+        1,
+        1,
+        0.5,
+        "straw_reaper",
+        0,
+    ),
+]
 
 MACHINES = [
     # 8 Tractors
@@ -82,20 +194,43 @@ def seed_database() -> None:
     init_db()
     conn = get_connection()
     try:
-        already = conn.execute("SELECT COUNT(*) AS cnt FROM machines").fetchone()["cnt"]
+        already = conn.execute("SELECT COUNT(*) AS cnt FROM villages").fetchone()["cnt"]
         if already > 0:
             return
 
-        village_map = {name: v["id"] for name, v in VILLAGES_BY_NAME.items()}
-        service_map = SERVICE_TYPES_BY_CODE
+        # 1. Villages (40)
+        conn.executemany(
+            "INSERT INTO villages (name, tehsil, distance_km, estimated_farmers) VALUES (?, ?, ?, ?)",
+            VILLAGES,
+        )
+        village_map = {
+            r["name"]: r["id"]
+            for r in conn.execute("SELECT id, name FROM villages").fetchall()
+        }
 
-        # 1. Machines
+        # 2. Service Types
         conn.executemany(
             """
-            INSERT INTO machines (uid, unit_code, name, category, brand_model, deposit_amount, status, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO service_types (
+                code, name_en, name_hi, description_en, pricing_unit, rate,
+                deposit_amount, requires_operator, requires_tractor,
+                default_hours_per_unit, primary_category, is_primary
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            [(idx + 1, *m) for idx, m in enumerate(MACHINES)],
+            SERVICE_TYPES,
+        )
+        service_map = {
+            r["code"]: dict(r)
+            for r in conn.execute("SELECT * FROM service_types").fetchall()
+        }
+
+        # 3. Machines
+        conn.executemany(
+            """
+            INSERT INTO machines (unit_code, name, category, brand_model, deposit_amount, status, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            MACHINES,
         )
         machine_map = {
             r["unit_code"]: dict(r)
@@ -204,25 +339,35 @@ def seed_database() -> None:
             ymd = b_date.replace("-", "")[2:]
             seq_counter[ymd] = seq_counter.get(ymd, 0) + 1
             b_code = f"DA-{ymd}-{seq_counter[ymd]:03d}"
+
+            hours_logged = float(quantity) if unit == "hour" else float(duration_hours if unit == "acre" else 0)
+            acres_logged = float(quantity) if unit == "acre" else float(acres)
+            days_logged = float(quantity) if unit == "day" else 0.0
             upi_ref = f"UPI{ymd}{seq_counter[ymd]:04d}" if (payment_method == "UPI" and paid_amt > 0) else ""
             last_rem = (today - timedelta(days=1)).isoformat() + " 10:30:00" if reminders > 0 else None
 
             cur = conn.execute(
                 """
                 INSERT INTO bookings (
-                    booking_code, customer_id, farmer_name, farmer_phone, farmer_email, village_id,
-                    crop, land_acres, service_code, machine_id,
+                    booking_code, customer_id, farmer_name, farmer_phone, village_id,
+                    crop, season, land_acres, service_type_id, machine_id,
                     coupled_tractor_id, operator_id, booking_date, end_date,
-                    start_time, end_time, quantity, deposit_amount, total_amount,
-                    payment_method, status, field_notes
-                ) VALUES (?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    start_time, end_time, duration_hours, billing_unit, quantity,
+                    hours_logged, acres_logged, days_logged, rate, subtotal,
+                    deposit_amount, total_amount, payment_method, payment_status,
+                    paid_amount, upi_ref, status, field_notes, sms_sent_at,
+                    reminder_count, last_reminder_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     b_code, cust["id"], cust["name"], cust["phone"], cust["village_id"],
-                    crop, acres, service_code, m["id"],
+                    crop, season, acres, st["id"], m["id"],
                     tr["id"] if tr else None, op["id"] if op else None,
-                    b_date, e_date, start_time, end_time, quantity,
-                    deposit, total, payment_method, status, field_notes,
+                    b_date, e_date, start_time, end_time, duration_hours, unit, quantity,
+                    hours_logged, acres_logged, days_logged, rate, subtotal,
+                    deposit, total, payment_method, pay_status,
+                    paid_amt, upi_ref, status, field_notes,
+                    f"{b_date} {start_time}:00", reminders, last_rem,
                 ),
             )
             booking_id = cur.lastrowid
@@ -230,11 +375,11 @@ def seed_database() -> None:
             if paid_amt > 0:
                 conn.execute(
                     """
-                    INSERT INTO payments (booking_id, amount, method, reference, note, recorded_by)
-                    VALUES (?, ?, ?, ?, ?, ?)
+                    INSERT INTO payments (booking_id, customer_id, amount, method, reference, note, recorded_by)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
-                        booking_id, paid_amt, payment_method, upi_ref,
+                        booking_id, cust["id"], paid_amt, payment_method, upi_ref,
                         "Seeded payment record", admin_id,
                     ),
                 )
@@ -265,10 +410,10 @@ def seed_database() -> None:
             msg_hi = build_booking_confirmation_hindi(sms_payload)
             conn.execute(
                 """
-                INSERT INTO notifications (
-                    booking_id, recipient_user_id, channel, recipient, recipient_name,
-                    message_type, subject, message, gateway, status, provider_ref, created_at
-                ) VALUES (?, ?, 'SMS', ?, ?, 'booking_confirmation', 'Hindi SMS', ?, 'simulator', 'sent', ?, ?)
+                INSERT INTO sms_messages (
+                    booking_id, recipient_user_id, recipient_phone, recipient_name,
+                    message_type, message_hindi, gateway, status, provider_ref, created_at
+                ) VALUES (?, ?, ?, ?, 'booking_confirmation', ?, 'simulator', 'sent', ?, ?)
                 """,
                 (booking_id, cust["id"], cust["phone"], cust["name"], msg_hi, f"SIM-{b_code}", f"{b_date} 06:30:00"),
             )
@@ -276,10 +421,10 @@ def seed_database() -> None:
                 rem_msg = build_payment_reminder_hindi(cust["name"], total - paid_amt, 1)
                 conn.execute(
                     """
-                    INSERT INTO notifications (
-                        booking_id, recipient_user_id, channel, recipient, recipient_name,
-                        message_type, subject, message, gateway, status, provider_ref, created_at
-                    ) VALUES (?, ?, 'SMS', ?, ?, 'payment_reminder', 'Hindi SMS', ?, 'simulator', 'sent', ?, ?)
+                    INSERT INTO sms_messages (
+                        booking_id, recipient_user_id, recipient_phone, recipient_name,
+                        message_type, message_hindi, gateway, status, provider_ref, created_at
+                    ) VALUES (?, ?, ?, ?, 'payment_reminder', ?, 'simulator', 'sent', ?, ?)
                     """,
                     (booking_id, cust["id"], cust["phone"], cust["name"], rem_msg, f"SIM-REM-{b_code}", last_rem),
                 )
@@ -388,33 +533,6 @@ def seed_database() -> None:
                 reminders=rem,
             )
 
-        # Extra generated farmers & historical bookings (~250+ total records across 7 tables)
-        extra_vnames = list(VILLAGES_BY_NAME.keys())
-        for i in range(13, 38):
-            ph = f"9826111{i:03d}"
-            nm = f"Kisan Farmer {i}"
-            vn = extra_vnames[i % len(extra_vnames)]
-            cur = conn.execute(
-                "INSERT INTO users (username, phone, email, name, role, village_id, password_hash) VALUES (NULL, ?, '', ?, 'customer', ?, ?)",
-                (ph, nm, village_map[vn], farmer_hash),
-            )
-            cust_map[ph] = {"id": cur.lastrowid, "name": nm, "phone": ph, "village": vn, "village_id": village_map[vn]}
-
-        all_phones = list(cust_map.keys())
-        for i in range(45):
-            doff = -35 - i
-            ph = all_phones[i % len(all_phones)]
-            tr_uc = f"TR-0{(i % 8) + 1}"
-            op_cd = f"OP-0{(i % 4) + 1}"
-            add_booking(
-                days_offset=doff, customer_phone=ph, service_code="tractor_rotavator",
-                unit_code=tr_uc, coupled_tractor_code=None, op_code=op_cd,
-                start_time="08:00", end_time="11:00", duration_hours=3, acres=4.0, quantity=3,
-                payment_method="UPI" if i % 3 != 0 else "COD",
-                paid_fraction=1.0 if i % 4 != 0 else 0.0,
-                status="completed", reminders=1 if i % 4 == 0 else 0,
-            )
-
         # 6. Running Costs / Expenses per machine across Today, Week, Season
         expense_rows = [
             (0, "TR-01", "diesel", 1200, "Diesel refill 13L"),
@@ -445,10 +563,10 @@ def seed_database() -> None:
             ed = (today + timedelta(days=doff)).isoformat()
             conn.execute(
                 """
-                INSERT INTO expenses (machine_id, expense_date, category, amount, description, recorded_by)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO expenses (machine_id, expense_date, season, category, amount, description, recorded_by)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 """,
-                (machine_map[ucode]["id"], ed, cat, amt, desc, admin_id),
+                (machine_map[ucode]["id"], ed, current_season, cat, amt, desc, admin_id),
             )
 
         conn.commit()
@@ -456,23 +574,6 @@ def seed_database() -> None:
         conn.close()
 
 
-def reset_and_seed() -> None:
-    """Safely wipe and regenerate all demo records."""
-    init_db()
-    conn = get_connection()
-    try:
-        for tbl in ("notifications", "payments", "expenses", "bookings", "operators", "machines", "users", "schedule_config"):
-            conn.execute(f"DELETE FROM {tbl}")
-        conn.commit()
-    finally:
-        conn.close()
-    seed_database()
-
-
 if __name__ == "__main__":
-    import sys
-    if "--reset" in sys.argv:
-        reset_and_seed()
-    else:
-        seed_database()
+    seed_database()
     print("Database initialized and seeded successfully.")

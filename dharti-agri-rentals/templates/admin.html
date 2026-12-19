@@ -1,40 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Admin Console — Dharti Agri Rentals<!-- ADD OPERATOR MODAL -->
-<div class="modal-backdrop" id="add-operator-modal">
-  <div class="modal">
-    <div class="modal-header">
-      <h3>Add Operator / Employee</h3>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('add-operator-modal')">Close</button>
-    </div>
-    <form id="add-operator-form" class="form-grid">
-      <div class="form-group">
-        <label for="no-code">Code *</label>
-        <input id="no-code" type="text" required placeholder="e.g. OP-11" />
-      </div>
-      <div class="form-group">
-        <label for="no-phone">Phone (10-digit) *</label>
-        <input id="no-phone" type="tel" required placeholder="9826000111" />
-      </div>
-      <div class="form-group full">
-        <label for="no-name">Full Name *</label>
-        <input id="no-name" type="text" required placeholder="e.g. Vikram Singh" />
-      </div>
-      <div class="form-group full">
-        <label for="no-skills">Skills (comma-separated)</label>
-        <input id="no-skills" type="text" value="tractor_rotavator,seed_drill" />
-      </div>
-      <div class="form-group">
-        <label for="no-wage">Daily Wage (₹)</label>
-        <input id="no-wage" type="number" value="600" min="0" />
-      </div>
-      <div class="form-group full">
-        <button type="submit" class="btn btn-primary">Add Operator</button>
-      </div>
-    </form>
-  </div>
-</div>
-
-{% endblock %}
+{% block title %}Admin Console — Dharti Agri Rentals{% endblock %}
 
 {% block content %}
 <div class="container">
@@ -64,7 +29,6 @@
     <button type="button" class="tab-btn" data-tab="adm-expenses">Running Costs</button>
     <button type="button" class="tab-btn" data-tab="adm-farmers">Farmers &amp; Dues</button>
     <button type="button" class="tab-btn" data-tab="adm-villages">40 Villages</button>
-    <button type="button" class="tab-btn" data-tab="adm-schedule">Schedule &amp; Hours</button>
     <button type="button" class="tab-btn" data-tab="adm-sms">Hindi SMS Log</button>
   </div>
 
@@ -105,7 +69,6 @@
         </div>
       </div>
       <div id="adm-bookings-wrap" class="table-wrap"><div class="empty-state">Loading bookings...</div></div>
-      <div id="adm-bookings-pager" class="flex-between mt-2"></div>
     </div>
   </div>
 
@@ -124,11 +87,10 @@
   <div id="adm-operators" class="tab-panel">
     <div class="card">
       <div class="flex-between mb-2">
-        <h2 class="card-title" style="margin:0;">Operators &amp; Daily Schedule</h2>
+        <h2 class="card-title" style="margin:0;">10 Operators &amp; Daily Schedule</h2>
         <div class="flex gap-1" style="align-items:center;">
           <label for="op-date" style="margin:0;">Schedule Date:</label>
           <input type="date" id="op-date" style="width:auto;" />
-          <button type="button" class="btn btn-primary btn-sm" onclick="Dharti.openModal('add-operator-modal')">+ Add Operator</button>
         </div>
       </div>
       <div id="adm-ops-wrap" class="table-wrap"><div class="empty-state">Loading operators...</div></div>
@@ -198,54 +160,6 @@
     </div>
   </div>
 
-  <!-- SCHEDULE & HOURS -->
-  <div id="adm-schedule" class="tab-panel">
-    <div class="grid-2" style="align-items:start;">
-      <div class="card">
-        <h2 class="card-title">Working Days (ON / OFF)</h2>
-        <div id="sch-days-list" style="display:grid;gap:8px;"></div>
-        <h3 class="mt-2" style="font-size:1rem;">Opening &amp; Closing Hours</h3>
-        <div class="form-grid mt-1">
-          <div class="form-group">
-            <label for="sch-open">Opening Time</label>
-            <input type="time" id="sch-open" value="06:00" />
-          </div>
-          <div class="form-group">
-            <label for="sch-close">Closing Time</label>
-            <input type="time" id="sch-close" value="20:00" />
-          </div>
-        </div>
-        <button type="button" class="btn btn-primary mt-2" id="btn-save-schedule">Save Working Days &amp; Hours</button>
-      </div>
-
-      <div class="card">
-        <h2 class="card-title">Blocked Dates</h2>
-        <form id="block-date-form" class="form-grid">
-          <div class="form-group">
-            <label for="bd-date">Date to Block</label>
-            <input type="date" id="bd-date" required />
-          </div>
-          <div class="form-group">
-            <label for="bd-reason">Reason</label>
-            <input type="text" id="bd-reason" placeholder="e.g. Festival / Maintenance" />
-          </div>
-          <div class="form-group full">
-            <button type="submit" class="btn btn-accent btn-sm">Block Date</button>
-          </div>
-        </form>
-        <div id="sch-blocked-list" class="mt-2"></div>
-      </div>
-    </div>
-
-    <div class="card mt-2">
-      <div class="flex-between mb-1">
-        <h2 class="card-title" style="margin:0;">Working Time Slots (ON / OFF &amp; Edit Time)</h2>
-        <button type="button" class="btn btn-primary btn-sm" id="btn-save-slots">Save Time Slots</button>
-      </div>
-      <div id="sch-slots-grid" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:8px;"></div>
-    </div>
-  </div>
-
   <!-- SMS LOG -->
   <div id="adm-sms" class="tab-panel">
     <div class="card">
@@ -309,16 +223,6 @@
           <option value="cancelled">Cancelled</option>
         </select>
       </div>
-      <div class="form-grid" style="gap:10px;">
-        <div class="form-group">
-          <label for="ae-date">Booking Date</label>
-          <input id="ae-date" type="date" />
-        </div>
-        <div class="form-group">
-          <label for="ae-start">Start Time</label>
-          <input id="ae-start" type="time" />
-        </div>
-      </div>
       <div class="form-group">
         <label for="ae-operator">Assigned Operator</label>
         <select id="ae-operator"></select>
@@ -345,9 +249,12 @@
       <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('add-machine-modal')">Close</button>
     </div>
     <form id="add-machine-form" class="form-grid">
-      <input type="hidden" id="nm-code" value="" />
       <div class="form-group">
-        <label for="nm-cat">Category (Auto-assigns next ID &amp; UID) *</label>
+        <label for="nm-code">Unit Code *</label>
+        <input id="nm-code" type="text" required placeholder="e.g. TR-09 or BS-09" />
+      </div>
+      <div class="form-group">
+        <label for="nm-cat">Category *</label>
         <select id="nm-cat" required>
           <option value="tractor">Tractor</option>
           <option value="seed_drill">Seed Drill</option>
@@ -375,78 +282,8 @@
     </form>
   </div>
 </div>
-<!-- ADD OPERATOR MODAL -->
-<div class="modal-backdrop" id="add-operator-modal">
-  <div class="modal">
-    <div class="modal-header">
-      <h3>Add Operator / Employee</h3>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('add-operator-modal')">Close</button>
-    </div>
-    <form id="add-operator-form" class="form-grid">
-      <div class="form-group">
-        <label for="no-code">Code *</label>
-        <input id="no-code" type="text" required placeholder="e.g. OP-11" />
-      </div>
-      <div class="form-group">
-        <label for="no-phone">Phone (10-digit) *</label>
-        <input id="no-phone" type="tel" required placeholder="9826000111" />
-      </div>
-      <div class="form-group full">
-        <label for="no-name">Full Name *</label>
-        <input id="no-name" type="text" required placeholder="e.g. Vikram Singh" />
-      </div>
-      <div class="form-group full">
-        <label for="no-skills">Skills (comma-separated)</label>
-        <input id="no-skills" type="text" value="tractor_rotavator,seed_drill" />
-      </div>
-      <div class="form-group">
-        <label for="no-wage">Daily Wage (₹)</label>
-        <input id="no-wage" type="number" value="600" min="0" />
-      </div>
-      <div class="form-group full">
-        <button type="submit" class="btn btn-primary">Add Operator</button>
-      </div>
-    </form>
-  </div>
-</div>
-
 {% endblock %}
 
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/admin.js') }}"></script>
-<!-- ADD OPERATOR MODAL -->
-<div class="modal-backdrop" id="add-operator-modal">
-  <div class="modal">
-    <div class="modal-header">
-      <h3>Add Operator / Employee</h3>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('add-operator-modal')">Close</button>
-    </div>
-    <form id="add-operator-form" class="form-grid">
-      <div class="form-group">
-        <label for="no-code">Code *</label>
-        <input id="no-code" type="text" required placeholder="e.g. OP-11" />
-      </div>
-      <div class="form-group">
-        <label for="no-phone">Phone (10-digit) *</label>
-        <input id="no-phone" type="tel" required placeholder="9826000111" />
-      </div>
-      <div class="form-group full">
-        <label for="no-name">Full Name *</label>
-        <input id="no-name" type="text" required placeholder="e.g. Vikram Singh" />
-      </div>
-      <div class="form-group full">
-        <label for="no-skills">Skills (comma-separated)</label>
-        <input id="no-skills" type="text" value="tractor_rotavator,seed_drill" />
-      </div>
-      <div class="form-group">
-        <label for="no-wage">Daily Wage (₹)</label>
-        <input id="no-wage" type="number" value="600" min="0" />
-      </div>
-      <div class="form-group full">
-        <button type="submit" class="btn btn-primary">Add Operator</button>
-      </div>
-    </form>
-  </div>
-</div>
-
 {% endblock %}

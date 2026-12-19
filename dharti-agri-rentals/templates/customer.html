@@ -6,10 +6,11 @@
   <div class="page-header">
     <div>
       <h1>Farmer Portal</h1>
-      <p id="cust-welcome">Loading profile...</p>
+      <p>Welcome, <strong>{{ user.name }}</strong> ({{ user.phone }}{% if user.village_name %} • {{ user.village_name }}{% endif %})</p>
     </div>
     <div class="flex gap-1">
-      <a href="#" id="btn-print-bill" class="btn btn-primary btn-sm" target="_blank">Print My Clear Bill</a>
+      <a href="/availability" class="btn btn-outline btn-sm">Full Day Schedule</a>
+      <a href="/bill/{{ user.id }}" class="btn btn-primary btn-sm" target="_blank">Print My Clear Bill</a>
     </div>
   </div>
 
@@ -33,20 +34,13 @@
         <form id="booking-form" class="form-grid">
           <div class="form-group">
             <label for="b-name">Farmer Name (किसान का नाम) *</label>
-            <input id="b-name" type="text" required />
+            <input id="b-name" type="text" required value="{{ user.name }}" />
           </div>
           <div class="form-group">
             <label for="b-phone">Mobile Number (SMS जाएगा) *</label>
-            <input id="b-phone" type="tel" required />
+            <input id="b-phone" type="tel" required value="{{ user.phone }}" />
           </div>
           <div class="form-group">
-<<<<<<< HEAD
-=======
-            <label for="b-email">Email ID (ईमेल पर रसीद जाएगी)</label>
-            <input id="b-email" type="email" placeholder="e.g. farmer@gmail.com" />
-          </div>
-          <div class="form-group">
->>>>>>> 4133cb0 (feat: change in the ui and features)
             <label for="b-village">Village (गाँव) *</label>
             <select id="b-village" required></select>
           </div>
@@ -65,17 +59,22 @@
             <label for="b-acres">Field / Land Size (acres / एकड़) *</label>
             <input id="b-acres" type="number" step="0.5" min="0.5" value="3" required />
           </div>
-          <div class="form-group full">
-            <label for="b-machine">Select Machine (मशीन चुनें) *</label>
-            <select id="b-machine" required></select>
+          <div class="form-group">
+            <label for="b-service">Machine / Service *</label>
+            <select id="b-service" required></select>
+          </div>
+
+          <div class="form-group" id="tool-cat-group" style="display:none;">
+            <label for="b-tool-cat">Small Tool Type *</label>
+            <select id="b-tool-cat">
+              <option value="battery_sprayer">Battery Sprayer (₹300/day + ₹500 deposit)</option>
+              <option value="water_pump">Water Pump (₹300/day + ₹1,000 deposit)</option>
+            </select>
           </div>
 
           <div class="form-group">
             <label for="b-date">Booking Date *</label>
-            <div class="flex gap-1">
-              <input id="b-date" type="date" required style="flex:1;" />
-              <button type="button" class="btn btn-outline btn-sm" id="btn-open-cal">Calendar</button>
-            </div>
+            <input id="b-date" type="date" required />
           </div>
           <div class="form-group" id="start-time-group">
             <label for="b-start-time">Start Time *</label>
@@ -85,6 +84,12 @@
             <label for="b-qty" id="b-qty-label">Hours Needed *</label>
             <input id="b-qty" type="number" step="0.5" min="0.5" value="3" required />
             <span class="field-hint" id="b-qty-hint">₹1,000 per hour (includes diesel + operator)</span>
+          </div>
+          <div class="form-group">
+            <label for="b-machine">Choose Specific Unit (optional)</label>
+            <select id="b-machine">
+              <option value="">Auto-assign first available unit</option>
+            </select>
           </div>
 
           <div class="form-group full">
@@ -206,25 +211,11 @@
     <div id="pay-modal-body"></div>
   </div>
 </div>
-
-<!-- MACHINE AVAILABILITY CALENDAR MODAL -->
-<div class="modal-backdrop" id="calendar-modal">
-  <div class="modal">
-    <div class="modal-header">
-      <h3 id="cal-title">Select Available Date</h3>
-      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('calendar-modal')">Close</button>
-    </div>
-    <div class="flex-between mb-1">
-      <button type="button" class="btn btn-outline btn-sm" id="cal-prev">&larr; Prev</button>
-      <strong id="cal-month-label"></strong>
-      <button type="button" class="btn btn-outline btn-sm" id="cal-next">Next &rarr;</button>
-    </div>
-    <div id="cal-status-note" class="field-hint mb-1">Green = Available, Red = Unavailable / No machine available. Click an available date.</div>
-    <div id="cal-grid" style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px;"></div>
-  </div>
-</div>
 {% endblock %}
 
 {% block scripts %}
+<script>
+  window.CURRENT_USER = {{ user | tojson }};
+</script>
 <script src="{{ url_for('static', filename='js/customer.js') }}"></script>
 {% endblock %}

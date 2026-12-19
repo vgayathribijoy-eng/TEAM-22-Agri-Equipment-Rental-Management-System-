@@ -5,7 +5,6 @@
 <section class="hero">
   <div class="hero-inner">
     <div>
-      <span class="hero-eyebrow">Soybean &amp; Wheat</span>
       <h1>Reliable farm machines, right on your field, right on time.</h1>
       <p>
         Hire tractors with rotavators, seed drills, combine harvesters, straw reapers, and small tools
@@ -23,23 +22,14 @@
           <a href="/login#signup" class="btn btn-accent btn-lg">Create Account</a>
           <a href="/login" class="btn btn-white btn-lg">Login</a>
         {% endif %}
-        <a href="/availability" class="btn btn-outline btn-lg" style="background:rgba(255,255,255,0.12);color:#fff;border-color:rgba(255,255,255,0.35);">
-          View Today's Booked Slots
-        </a>
       </div>
     </div>
-    <div class="hero-stats-card">
-      <div style="font-size:0.82rem;text-transform:uppercase;letter-spacing:0.06em;color:#fde68a;font-weight:700;">
-        Dharti Fleet Ready
-      </div>
-      <div class="hero-stats-grid" id="hero-stats">
-        <div class="hero-stat"><strong>8</strong><span>Tractors + Rotavators</span></div>
-        <div class="hero-stat"><strong>5</strong><span>Seed Drills</span></div>
-        <div class="hero-stat"><strong>2</strong><span>Combine Harvesters</span></div>
-        <div class="hero-stat"><strong>2</strong><span>Straw Reapers</span></div>
-        <div class="hero-stat"><strong>10</strong><span>Trained Operators</span></div>
-        <div class="hero-stat"><strong>40</strong><span>Indore Villages</span></div>
-      </div>
+    <div class="hero-image-card">
+      <img
+        src="{{ url_for('static', filename='img/hero-farm.jpg') }}"
+        alt="Modern green tractor with rotavator working in a sunlit Indian farm field"
+        class="hero-image"
+      />
     </div>
   </div>
 </section>
@@ -50,7 +40,9 @@
       <h1>Transparent Rental Rates</h1>
       <p>Clear billing by hour, acre, or day. Pay easily by UPI or Cash on Delivery (COD).</p>
     </div>
-    <a href="/availability" class="btn btn-outline">Check Live Machine Availability &rarr;</a>
+    {% if user %}
+      <a href="/availability" class="btn btn-outline">Check Live Machine Availability &rarr;</a>
+    {% endif %}
   </div>
 
   <div class="grid-4">

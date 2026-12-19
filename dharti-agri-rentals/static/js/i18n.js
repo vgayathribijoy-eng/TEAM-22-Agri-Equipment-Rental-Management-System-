@@ -468,6 +468,10 @@
     [/^Loading schedule for (.+)\.\.\.$/, "$1 की समय-सारणी लोड हो रही है..."],
     [/^(\d+) of (\d+) operators available at (.+)$/, "$3 बजे $2 में से $1 ऑपरेटर खाली हैं"],
     [/^Assigned Jobs \((.+)\)$/, "दिए गए काम ($1)"],
+    [/^(\d+) available$/, "$1 उपलब्ध"],
+    [/^Available at (.+) on (.+)$/, "$2 को $1 पर उपलब्ध"],
+    [/^Book for (.+)$/, "$1 के लिए बुक करें"],
+    [/^No machines are available at (.+)\.$/, "$1 पर कोई मशीन उपलब्ध नहीं है।"],
   ];
 
   // Reverse map (HI -> EN) for lossless HI -> EN flips on dynamically generated nodes
