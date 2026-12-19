@@ -771,11 +771,11 @@ def api_create_booking():
         db.rollback()
         raise
 
-    # Dispatch SMS + WhatsApp independently AFTER booking is safely committed
+    # Dispatch WhatsApp independently AFTER booking is safely committed
     notifications = send_booking_notifications(
         db,
         booking_id,
-        sms_consent=sms_consent,
+        sms_consent=False,
         whatsapp_consent=whatsapp_consent,
         sms_callback_url=_absolute_callback_url("/webhooks/twilio/sms-status"),
     )
@@ -1126,22 +1126,11 @@ def api_pay_booking(booking_id: int):
         (new_paid, new_status, method, reference if method == "UPI" else "", reference, booking_id),
     )
 
-    msg_hi = build_payment_receipt_hindi(b["farmer_name"], b["booking_code"], amount, new_remaining, method)
-    sms_rec = dispatch_hindi_sms(
-        db,
-        phone=b["farmer_phone"],
-        name=b["farmer_name"],
-        message_hindi=msg_hi,
-        message_type="payment_receipt",
-        booking_id=booking_id,
-        recipient_user_id=b["customer_id"],
-    )
     db.commit()
 
     return jsonify({
         "booking": fetch_full_booking(db, booking_id),
-        "sms": sms_rec,
-        "message": f"₹{amount:,.0f} recorded ({method}). Hindi receipt SMS sent.",
+        "message": f"₹{amount:,.0f} recorded ({method}).",
     })
 
 
@@ -1181,17 +1170,6 @@ def api_send_reminders():
     sent_list = []
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     for r in rows:
-        msg_hi = build_payment_reminder_hindi(r["farmer_name"], float(r["due_amount"]), int(r["unpaid_count"]), DHARTI_UPI_ID)
-        first_bid = int(str(r["booking_ids"]).split(",")[0])
-        sms_rec = dispatch_hindi_sms(
-            db,
-            phone=r["farmer_phone"],
-            name=r["farmer_name"],
-            message_hindi=msg_hi,
-            message_type="payment_reminder",
-            booking_id=first_bid,
-            recipient_user_id=r["customer_id"],
-        )
         b_ids = [int(x) for x in str(r["booking_ids"]).split(",") if x]
         placeholders = ",".join("?" for _ in b_ids)
         db.execute(
@@ -1207,7 +1185,6 @@ def api_send_reminders():
             "farmer_name": r["farmer_name"],
             "phone": r["farmer_phone"],
             "due_amount": round(float(r["due_amount"]), 2),
-            "sms": sms_rec,
         })
 
     db.commit()
@@ -1533,24 +1510,8 @@ def api_list_villages():
     return jsonify({"villages": [dict(r) for r in rows]})
 
 
-@app.get("/api/sms")
-@login_required
-def api_list_sms():
-    db = get_db()
-    if g.user["role"] == "customer":
-        rows = db.execute(
-            "SELECT * FROM sms_messages WHERE recipient_user_id = ? OR recipient_phone = ? ORDER BY created_at DESC, id DESC LIMIT 100",
-            (g.user["id"], g.user["phone"]),
-        ).fetchall()
-    else:
-        rows = db.execute(
-            "SELECT * FROM sms_messages ORDER BY created_at DESC, id DESC LIMIT 150"
-        ).fetchall()
-    return jsonify({"messages": [dict(r) for r in rows], "gateway": sms_gateway_mode()})
-
-
 # ---------------------------------------------------------------------------
-# Worker Jobs & Farm Shop API
+# Worker Jobs API
 # ---------------------------------------------------------------------------
 
 @app.get("/api/worker/dashboard")

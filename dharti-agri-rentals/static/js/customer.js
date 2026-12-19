@@ -314,7 +314,6 @@
           payment_method: payMethod,
           pay_now: payMethod === "UPI" && els.payNow.checked,
           upi_ref: els.upiRef.value.trim(),
-          sms_consent: Boolean(document.getElementById("b-sms-consent")?.checked),
           whatsapp_consent: Boolean(document.getElementById("b-wa-consent")?.checked),
         },
       });
@@ -370,7 +369,6 @@
 
   function showConfirmationModal(b, notifications, emailResult) {
     const body = document.getElementById("confirm-modal-body");
-    const smsN = notifications && notifications.sms;
     const waN = notifications && notifications.whatsapp;
     const emailHtml = emailResult
       ? `<div class="alert ${emailResult.status === "SENT" ? "alert-success" : "alert-warning"}" style="margin-top:8px;">
@@ -397,7 +395,6 @@
       </div>
       <div id="cust-notif-wrap">
         ${emailHtml}
-        ${renderNotifBox("Hindi SMS", smsN, b.id, "sms")}
         ${renderNotifBox("Hindi WhatsApp", waN, b.id, "whatsapp")}
       </div>
       <div class="flex gap-1 mt-2" style="justify-content:flex-end;">
