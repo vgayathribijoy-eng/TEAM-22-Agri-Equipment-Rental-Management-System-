@@ -1,0 +1,4 @@
+.env
+agri_rental.db
+__pycache__/
+*.py[cod]
