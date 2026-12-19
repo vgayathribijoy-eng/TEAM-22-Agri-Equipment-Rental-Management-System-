@@ -107,14 +107,16 @@
     if (!state.data) return;
     const cat = document.getElementById("machine-cat-filter").value;
     const rows = cat ? state.data.machines.filter((m) => m.category === cat) : state.data.machines;
-    document.getElementById("owner-machines-wrap").innerHTML = `<table>
+    const wrap = document.getElementById("owner-machines-wrap");
+    wrap.dataset.page = "1";
+    Dharti.paginateTable(wrap, rows, (pageRows) => `<table>
       <thead><tr>
         <th>Code</th><th>Machine / Tool</th><th>Category</th><th class="num">Jobs</th>
         <th class="num">Income</th><th class="num">Running Cost</th><th class="num">Net Profit</th>
         <th class="num">Hours Busy</th><th>Utilization</th>
       </tr></thead>
       <tbody>
-        ${rows.map((m) => {
+        ${pageRows.map((m) => {
           const fillCls = m.utilization_pct >= 60 ? "high" : m.utilization_pct < 15 ? "low" : "";
           return `<tr>
             <td><strong>${Dharti.esc(m.unit_code)}</strong></td>
@@ -134,7 +136,7 @@
           </tr>`;
         }).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   function renderVillagesTable(dues) {
@@ -143,10 +145,10 @@
       wrap.innerHTML = `<div class="empty-state">No pending village dues!</div>`;
       return;
     }
-    wrap.innerHTML = `<table>
+    Dharti.paginateTable(wrap, dues, (pageRows) => `<table>
       <thead><tr><th>Village</th><th class="num">Unpaid Farmers</th><th class="num">Jobs</th><th class="num">Amount Owed</th><th>Oldest Due</th><th class="no-print">Action</th></tr></thead>
       <tbody>
-        ${dues.map((v) => `<tr>
+        ${pageRows.map((v) => `<tr>
           <td><strong>${Dharti.esc(v.village_name)}</strong><br><span class="field-hint">${Dharti.esc(v.tehsil)}</span></td>
           <td class="num">${v.unpaid_farmers}</td>
           <td class="num">${v.unpaid_jobs}</td>
@@ -157,7 +159,7 @@
           </td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   window.remindVillage = async function (villageId, name) {

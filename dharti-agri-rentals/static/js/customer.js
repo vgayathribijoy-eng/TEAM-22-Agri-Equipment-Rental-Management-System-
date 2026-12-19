@@ -428,13 +428,13 @@
       }
       state.bookingsById = {};
       data.bookings.forEach((b) => { state.bookingsById[b.id] = b; });
-      wrap.innerHTML = `<table>
+      Dharti.paginateTable(wrap, data.bookings, (rows) => `<table>
         <thead><tr>
           <th>Code</th><th>Date &amp; Slot</th><th>Machine &amp; Operator</th><th>Crop / Qty</th>
           <th class="num">Total</th><th class="num">Due</th><th>Payment</th><th>Status</th><th>Actions</th>
         </tr></thead>
         <tbody>
-          ${data.bookings.map((b) => `<tr>
+          ${rows.map((b) => `<tr>
             <td><strong>${Dharti.esc(b.booking_code)}</strong></td>
             <td>${Dharti.fmtDate(b.booking_date)}<br><span class="field-hint">${b.billing_unit === "day" ? `to ${Dharti.fmtDate(b.end_date)}` : `${b.start_time}–${b.end_time}`}</span></td>
             <td>${Dharti.esc(b.service_name_en)} (${Dharti.esc(b.unit_code)})${b.coupled_tractor_code ? ` + ${Dharti.esc(b.coupled_tractor_code)}` : ""}<br><span class="field-hint">${b.operator_name ? `Op: ${Dharti.esc(b.operator_name)} (${Dharti.esc(b.operator_phone)})` : "Take-home tool"}</span></td>
@@ -451,7 +451,7 @@
             </td>
           </tr>`).join("")}
         </tbody>
-      </table>`;
+      </table>`, 10);
     } catch (err) {
       wrap.innerHTML = `<div class="empty-state">${Dharti.esc(err.message)}</div>`;
     }
@@ -557,8 +557,9 @@
           <div class="kpi-card ${s.balance_due > 0 ? "red" : "green"}"><div class="kpi-label">Balance Due</div><div class="kpi-value">${Dharti.inr(s.balance_due)}</div><div class="kpi-sub">${s.unpaid_count} pending job(s)</div></div>
         </div>
 
-        <div class="table-wrap">
-          <table>
+        <div class="table-wrap" id="my-bill-table-wrap"></div>
+      `;
+      Dharti.paginateTable(document.getElementById("my-bill-table-wrap"), bill.items, (rows) => `<table>
             <thead><tr>
               <th>Booking</th><th>Date</th><th>Machine</th><th>Crop</th>
               <th class="num">Acres</th><th class="num">Hours</th><th class="num">Days</th>
@@ -566,7 +567,7 @@
               <th class="num">Paid</th><th class="num">Due</th><th>Status</th>
             </tr></thead>
             <tbody>
-              ${bill.items.map((it) => `<tr>
+              ${rows.map((it) => `<tr>
                 <td><strong>${Dharti.esc(it.booking_code)}</strong></td>
                 <td>${Dharti.fmtDate(it.booking_date)}</td>
                 <td>${Dharti.esc(it.service_name_en)} (${Dharti.esc(it.unit_code)})</td>
@@ -583,9 +584,7 @@
                 <td>${Dharti.statusBadge(it.payment_status)}</td>
               </tr>`).join("") || `<tr><td colspan="14" class="empty-state">No jobs billed yet.</td></tr>`}
             </tbody>
-          </table>
-        </div>
-      `;
+          </table>`, 10);
     } catch (err) {
       wrap.innerHTML = `<div class="empty-state">${Dharti.esc(err.message)}</div>`;
     }

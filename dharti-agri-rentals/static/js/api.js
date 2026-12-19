@@ -255,6 +255,60 @@ const Dharti = {
       });
     });
   },
+
+  paginateTable(wrapEl, items, renderTableHtml, pageSize = 10) {
+    if (!wrapEl) return;
+    const list = Array.isArray(items) ? items : [];
+    const total = list.length;
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    let page = parseInt(wrapEl.dataset.page || "1", 10);
+    if (!Number.isFinite(page) || page < 1) page = 1;
+    if (page > totalPages) page = totalPages;
+
+    function draw(nextPage) {
+      page = Math.min(totalPages, Math.max(1, nextPage));
+      wrapEl.dataset.page = String(page);
+      const start = (page - 1) * pageSize;
+      const slice = list.slice(start, start + pageSize);
+      let html = renderTableHtml(slice, start);
+
+      if (total > pageSize) {
+        const end = Math.min(total, start + slice.length);
+        const pages = [];
+        for (let p = 1; p <= totalPages; p++) {
+          if (p === 1 || p === totalPages || Math.abs(p - page) <= 1) {
+            pages.push(p);
+          } else if (pages[pages.length - 1] !== "...") {
+            pages.push("...");
+          }
+        }
+        html += `
+          <div class="pagination-bar no-print">
+            <span class="pagination-info">Showing ${start + 1}–${end} of ${total}</span>
+            <div class="pagination-btns">
+              <button type="button" class="btn btn-outline btn-sm" data-pg="${page - 1}" ${page <= 1 ? "disabled" : ""}>Prev</button>
+              ${pages.map((p) => p === "..."
+                ? `<span class="pagination-dots">…</span>`
+                : `<button type="button" class="btn ${p === page ? "btn-primary" : "btn-outline"} btn-sm" data-pg="${p}">${p}</button>`
+              ).join("")}
+              <button type="button" class="btn btn-outline btn-sm" data-pg="${page + 1}" ${page >= totalPages ? "disabled" : ""}>Next</button>
+            </div>
+          </div>`;
+      }
+
+      wrapEl.innerHTML = html;
+      if (total > pageSize) {
+        wrapEl.querySelectorAll("[data-pg]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const target = parseInt(btn.dataset.pg, 10);
+            if (!btn.disabled && Number.isFinite(target)) draw(target);
+          });
+        });
+      }
+    }
+
+    draw(page);
+  },
 };
 
 document.addEventListener("click", (e) => {

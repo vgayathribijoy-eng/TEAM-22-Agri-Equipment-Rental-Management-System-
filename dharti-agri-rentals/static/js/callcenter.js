@@ -575,10 +575,10 @@
       wrap.innerHTML = `<div class="empty-state">No call records match your filters.</div>`;
       return;
     }
-    wrap.innerHTML = `<table>
+    Dharti.paginateTable(wrap, state.calls, (pageRows) => `<table>
       <thead><tr><th>Farmer</th><th>Phone</th><th>Direction</th><th>Status</th><th>Duration</th><th>Booking</th><th>Time</th><th>Action</th></tr></thead>
       <tbody>
-        ${state.calls.map((c) => `<tr>
+        ${pageRows.map((c) => `<tr>
           <td><strong>${Dharti.esc(c.display_name || "Unknown Farmer")}</strong>${c.is_simulated ? ` <span class="badge badge-slate">DEMO</span>` : ""}</td>
           <td>${Dharti.esc(c.caller_phone)}</td>
           <td>${c.direction === "outbound" ? "Outbound" : "Inbound"}</td>
@@ -593,17 +593,20 @@
           </td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
-    wrap.querySelectorAll("[data-hist-cb]").forEach((b) => {
-      b.addEventListener("click", () => logCallback(b.dataset.histCb, b.dataset.histName));
-    });
-    wrap.querySelectorAll("[data-hist-lookup]").forEach((b) => {
-      b.addEventListener("click", () => {
-        document.getElementById("cc-lookup-phone").value = b.dataset.histLookup;
-        switchTab("cc-farmers");
-        lookupFarmer(b.dataset.histLookup);
+    </table>`, 10);
+    if (!wrap.dataset.delegated) {
+      wrap.dataset.delegated = "1";
+      wrap.addEventListener("click", (e) => {
+        const cbBtn = e.target.closest("[data-hist-cb]");
+        if (cbBtn) return logCallback(cbBtn.dataset.histCb, cbBtn.dataset.histName);
+        const lkBtn = e.target.closest("[data-hist-lookup]");
+        if (lkBtn) {
+          document.getElementById("cc-lookup-phone").value = lkBtn.dataset.histLookup;
+          switchTab("cc-farmers");
+          lookupFarmer(lkBtn.dataset.histLookup);
+        }
       });
-    });
+    }
   }
 
   ["ch-q", "ch-status", "ch-dir"].forEach((id) => {
@@ -835,10 +838,10 @@
       wrap.innerHTML = `<div class="empty-state">No bookings found.</div>`;
       return;
     }
-    wrap.innerHTML = `<table>
+    Dharti.paginateTable(wrap, rows, (pageRows) => `<table>
       <thead><tr><th>Code</th><th>Source</th><th>Farmer &amp; Village</th><th>Equipment</th><th>Schedule</th><th class="num">Total</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
-        ${rows.map((b) => `<tr>
+        ${pageRows.map((b) => `<tr>
           <td><strong>${Dharti.esc(b.booking_code)}</strong></td>
           <td><span class="badge ${b.source === "callcenter" ? "badge-blue" : "badge-slate"}">${b.source === "callcenter" ? "Call Center" : "Web"}</span></td>
           <td><strong>${Dharti.esc(b.farmer_name)}</strong><br><span class="field-hint">${Dharti.esc(b.farmer_phone)} • ${Dharti.esc(b.village_name)}</span></td>
@@ -854,10 +857,14 @@
           </td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
-    wrap.querySelectorAll("[data-sms-bk]").forEach((btn) => {
-      btn.addEventListener("click", () => previewSmsForBooking(Number(btn.dataset.smsBk), true));
-    });
+    </table>`, 10);
+    if (!wrap.dataset.delegated) {
+      wrap.dataset.delegated = "1";
+      wrap.addEventListener("click", (e) => {
+        const btn = e.target.closest("[data-sms-bk]");
+        if (btn) previewSmsForBooking(Number(btn.dataset.smsBk), true);
+      });
+    }
   }
 
   document.getElementById("cbk-q").addEventListener("input", loadBookings);

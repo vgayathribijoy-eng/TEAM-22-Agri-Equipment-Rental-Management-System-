@@ -51,34 +51,7 @@
           </div>
         ` : `<div class="alert alert-success"><strong>All Clear!</strong> No pending balance on this account.</div>`}
 
-        <div class="table-wrap">
-          <table>
-            <thead><tr>
-              <th>Job #</th><th>Date</th><th>Machine &amp; Operator</th><th>Crop</th>
-              <th class="num">Acres</th><th class="num">Hours</th><th class="num">Days</th>
-              <th class="num">Rate</th><th class="num">Bill Amt</th><th class="num">Deposit</th><th class="num">Total Bill</th>
-              <th class="num">Paid</th><th class="num">Due</th><th>Mode</th>
-            </tr></thead>
-            <tbody>
-              ${b.items.map((it) => `<tr>
-                <td><strong>${Dharti.esc(it.booking_code)}</strong></td>
-                <td>${Dharti.fmtDate(it.booking_date)}</td>
-                <td>${Dharti.esc(it.service_name_en)} (${Dharti.esc(it.unit_code)})${it.operator_name ? `<br><span class="field-hint">Op: ${Dharti.esc(it.operator_name)}</span>` : ""}</td>
-                <td>${Dharti.esc(it.crop)}</td>
-                <td class="num">${it.acres_logged || "—"}</td>
-                <td class="num">${it.hours_logged || "—"}</td>
-                <td class="num">${it.days_logged || "—"}</td>
-                <td class="num">${Dharti.inr(it.rate)}/${it.billing_unit}</td>
-                <td class="num">${Dharti.inr(it.subtotal)}</td>
-                <td class="num">${Dharti.inr(it.deposit_amount)}</td>
-                <td class="num"><strong>${Dharti.inr(it.total_amount)}</strong></td>
-                <td class="num">${Dharti.inr(it.paid_amount)}</td>
-                <td class="num" style="color:${it.due_amount > 0 ? "var(--red)" : "var(--green)"};font-weight:700;">${Dharti.inr(it.due_amount)}</td>
-                <td>${it.payment_method}<br>${Dharti.statusBadge(it.payment_status)}</td>
-              </tr>`).join("") || `<tr><td colspan="14" class="empty-state">No jobs billed yet.</td></tr>`}
-            </tbody>
-          </table>
-        </div>
+        <div class="table-wrap" id="bill-items-wrap"></div>
 
         <div class="grid-2 mt-2" style="align-items:start;">
           <div>
@@ -112,6 +85,32 @@
           </div>
         </div>
       `;
+      Dharti.paginateTable(document.getElementById("bill-items-wrap"), b.items, (rows) => `<table>
+            <thead><tr>
+              <th>Job #</th><th>Date</th><th>Machine &amp; Operator</th><th>Crop</th>
+              <th class="num">Acres</th><th class="num">Hours</th><th class="num">Days</th>
+              <th class="num">Rate</th><th class="num">Bill Amt</th><th class="num">Deposit</th><th class="num">Total Bill</th>
+              <th class="num">Paid</th><th class="num">Due</th><th>Mode</th>
+            </tr></thead>
+            <tbody>
+              ${rows.map((it) => `<tr>
+                <td><strong>${Dharti.esc(it.booking_code)}</strong></td>
+                <td>${Dharti.fmtDate(it.booking_date)}</td>
+                <td>${Dharti.esc(it.service_name_en)} (${Dharti.esc(it.unit_code)})${it.operator_name ? `<br><span class="field-hint">Op: ${Dharti.esc(it.operator_name)}</span>` : ""}</td>
+                <td>${Dharti.esc(it.crop)}</td>
+                <td class="num">${it.acres_logged || "—"}</td>
+                <td class="num">${it.hours_logged || "—"}</td>
+                <td class="num">${it.days_logged || "—"}</td>
+                <td class="num">${Dharti.inr(it.rate)}/${it.billing_unit}</td>
+                <td class="num">${Dharti.inr(it.subtotal)}</td>
+                <td class="num">${Dharti.inr(it.deposit_amount)}</td>
+                <td class="num"><strong>${Dharti.inr(it.total_amount)}</strong></td>
+                <td class="num">${Dharti.inr(it.paid_amount)}</td>
+                <td class="num" style="color:${it.due_amount > 0 ? "var(--red)" : "var(--green)"};font-weight:700;">${Dharti.inr(it.due_amount)}</td>
+                <td>${it.payment_method}<br>${Dharti.statusBadge(it.payment_status)}</td>
+              </tr>`).join("") || `<tr><td colspan="14" class="empty-state">No jobs billed yet.</td></tr>`}
+            </tbody>
+          </table>`, 10);
     } catch (err) {
       el.innerHTML = `<div class="alert alert-error">${Dharti.esc(err.message)}</div>`;
     }

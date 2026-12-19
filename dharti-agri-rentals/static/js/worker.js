@@ -28,10 +28,10 @@
     if (!data.open_jobs.length) {
       els.openJobsWrap.innerHTML = `<div class="empty-state">No specific jobs listed right now — you can still submit general availability!</div>`;
     } else {
-      els.openJobsWrap.innerHTML = `<table>
+      Dharti.paginateTable(els.openJobsWrap, data.open_jobs, (rows) => `<table>
         <thead><tr><th>Job #</th><th>Date &amp; Time</th><th>Service &amp; Village</th><th>Crop / Size</th><th>Action</th></tr></thead>
         <tbody>
-          ${data.open_jobs.map((j) => `<tr>
+          ${rows.map((j) => `<tr>
             <td><strong>${Dharti.esc(j.booking_code)}</strong></td>
             <td>${Dharti.fmtDate(j.booking_date)}<br><span class="field-hint">${j.start_time}–${j.end_time}</span></td>
             <td>${Dharti.esc(j.service_name_en)}<br><span class="field-hint">${Dharti.esc(j.village_name)} (${Dharti.esc(j.unit_code)})</span></td>
@@ -39,17 +39,17 @@
             <td><button type="button" class="btn btn-outline btn-sm" onclick="selectWorkerJob(${j.id}, '${j.booking_date}')">Join This</button></td>
           </tr>`).join("")}
         </tbody>
-      </table>`;
+      </table>`, 10);
     }
 
     // My joined jobs
     if (!data.my_jobs.length) {
       els.myJobsWrap.innerHTML = `<div class="empty-state">You have not joined any jobs yet.</div>`;
     } else {
-      els.myJobsWrap.innerHTML = `<table>
+      Dharti.paginateTable(els.myJobsWrap, data.my_jobs, (rows) => `<table>
         <thead><tr><th>Job</th><th>Start Day</th><th class="num">Hrs / Day</th><th class="num">How Long</th><th>Notes</th><th>Status</th><th>Action</th></tr></thead>
         <tbody>
-          ${data.my_jobs.map((wj) => `<tr>
+          ${rows.map((wj) => `<tr>
             <td><strong>${Dharti.esc(wj.job_title)}</strong></td>
             <td>${Dharti.fmtDate(wj.work_date)}</td>
             <td class="num">${wj.hours_per_day} hr/day</td>
@@ -61,7 +61,7 @@
               : ""}</td>
           </tr>`).join("")}
         </tbody>
-      </table>`;
+      </table>`, 10);
     }
   }
 

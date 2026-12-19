@@ -46,13 +46,13 @@
 
     state.bookingsById = {};
     data.bookings.forEach((b) => { state.bookingsById[b.id] = b; });
-    wrap.innerHTML = `<table>
+    Dharti.paginateTable(wrap, data.bookings, (rows) => `<table>
       <thead><tr>
         <th>Code</th><th>Farmer &amp; Village</th><th>Date &amp; Slot</th><th>Machine &amp; Operator</th>
         <th>Crop / Qty</th><th class="num">Total</th><th class="num">Due</th><th>Payment</th><th>Status</th><th>Actions</th>
       </tr></thead>
       <tbody>
-        ${data.bookings.map((b) => `<tr>
+        ${rows.map((b) => `<tr>
           <td><strong>${Dharti.esc(b.booking_code)}</strong></td>
           <td><strong>${Dharti.esc(b.farmer_name)}</strong><br><span class="field-hint">${Dharti.esc(b.farmer_phone)} • ${Dharti.esc(b.village_name)}</span></td>
           <td>${Dharti.fmtDate(b.booking_date)}<br><span class="field-hint">${b.billing_unit === "day" ? `to ${Dharti.fmtDate(b.end_date)}` : `${b.start_time}–${b.end_time}`}</span></td>
@@ -66,13 +66,13 @@
             <div class="flex gap-1" style="flex-wrap:wrap;">
               <button class="btn btn-outline btn-sm" onclick="openEditBooking(${b.id})">Edit</button>
               ${b.status !== "cancelled" && b.due_amount > 0 ? `<button class="btn btn-accent btn-sm" onclick="openAdmPay(${b.id})">Pay</button>` : ""}
-              ${b.status !== "cancelled" && b.due_amount > 0 ? `<button class="btn btn-ghost btn-sm" onclick="sendReminder(${b.customer_id})" title="Send Hindi Reminder">Remind</button>` : ""}
+              ${b.status !== "cancelled" && b.due_amount > 0 ? `<button class="btn btn-ghost btn-sm" onclick="sendReminder(${b.customer_id})" title="Send Reminder">Remind</button>` : ""}
               <a href="/bill/${b.customer_id}" target="_blank" class="btn btn-ghost btn-sm">Bill</a>
             </div>
           </td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   window.openAdmPay = function (bookingId) {
@@ -112,10 +112,10 @@
       `<option value="${m.id}">${Dharti.esc(m.unit_code)} — ${Dharti.esc(m.name)}</option>`
     ).join("");
 
-    document.getElementById("adm-fleet-wrap").innerHTML = `<table>
+    Dharti.paginateTable(document.getElementById("adm-fleet-wrap"), data.machines, (rows) => `<table>
       <thead><tr><th>Code</th><th>Machine / Tool</th><th>Category</th><th>Model</th><th class="num">Deposit</th><th class="num">Jobs Today</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
-        ${data.machines.map((m) => `<tr>
+        ${rows.map((m) => `<tr>
           <td><strong>${Dharti.esc(m.unit_code)}</strong></td>
           <td>${Dharti.esc(m.name)}<br><span class="field-hint">${Dharti.esc(m.notes || "")}</span></td>
           <td>${Dharti.esc(Dharti.categoryLabel(m.category))}</td>
@@ -130,7 +130,7 @@
           </td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   window.toggleMachineStatus = async function (id, newStatus) {
@@ -150,10 +150,10 @@
     const activeCount = data.operators.filter((o) => o.status === "active").length;
     document.getElementById("ak-ops").textContent = `${activeCount}/${data.operators.length}`;
 
-    document.getElementById("adm-ops-wrap").innerHTML = `<table>
+    Dharti.paginateTable(document.getElementById("adm-ops-wrap"), data.operators, (rows) => `<table>
       <thead><tr><th>Code</th><th>Operator</th><th>Phone</th><th>Skills</th><th>Shift</th><th class="num">Hrs Booked</th><th>Assigned Jobs (${Dharti.fmtDate(data.date)})</th><th>Status</th><th>Action</th></tr></thead>
       <tbody>
-        ${data.operators.map((op) => `<tr>
+        ${rows.map((op) => `<tr>
           <td><strong>${Dharti.esc(op.code)}</strong></td>
           <td><strong>${Dharti.esc(op.name)}</strong><br><span class="field-hint">${Dharti.esc(op.village_name || "")} • Wage ${Dharti.inr(op.daily_wage)}</span></td>
           <td>${Dharti.esc(op.phone)}</td>
@@ -171,7 +171,7 @@
           </td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   window.toggleOpStatus = async function (id, newStatus) {
@@ -191,10 +191,10 @@
       wrap.innerHTML = `<div class="empty-state">No running costs recorded yet.</div>`;
       return;
     }
-    wrap.innerHTML = `<table>
+    Dharti.paginateTable(wrap, data.expenses, (rows) => `<table>
       <thead><tr><th>Date</th><th>Machine</th><th>Category</th><th>Description</th><th class="num">Amount</th><th></th></tr></thead>
       <tbody>
-        ${data.expenses.map((e) => `<tr>
+        ${rows.map((e) => `<tr>
           <td>${Dharti.fmtDate(e.expense_date)}</td>
           <td><strong>${Dharti.esc(e.unit_code || "General")}</strong></td>
           <td><span class="badge badge-slate">${Dharti.esc(Dharti.expenseLabel(e.category))}</span></td>
@@ -203,7 +203,7 @@
           <td><button class="btn btn-ghost btn-sm" onclick="deleteExpense(${e.id})" style="color:var(--red);">Delete</button></td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   window.deleteExpense = async function (id) {
@@ -218,10 +218,10 @@
     const totalDues = data.customers.reduce((acc, c) => acc + Number(c.balance_due || 0), 0);
     document.getElementById("ak-dues").textContent = Dharti.inr(totalDues);
 
-    document.getElementById("adm-farmers-wrap").innerHTML = `<table>
+    Dharti.paginateTable(document.getElementById("adm-farmers-wrap"), data.customers, (rows) => `<table>
       <thead><tr><th>Farmer</th><th>Phone</th><th>Village</th><th class="num">Jobs</th><th class="num">Billed</th><th class="num">Paid</th><th class="num">Balance Due</th><th class="num">Reminders</th><th>Actions</th></tr></thead>
       <tbody>
-        ${data.customers.map((c) => `<tr>
+        ${rows.map((c) => `<tr>
           <td><strong>${Dharti.esc(c.name)}</strong></td>
           <td>${Dharti.esc(c.phone)}</td>
           <td>${Dharti.esc(c.village_name || "—")}</td>
@@ -233,12 +233,12 @@
           <td>
             <div class="flex gap-1">
               <a href="/bill/${c.id}" target="_blank" class="btn btn-outline btn-sm">Clear Bill</a>
-              ${c.balance_due > 0 ? `<button class="btn btn-accent btn-sm" onclick="sendReminder(${c.id})">Remind (Hindi)</button>` : `<span class="badge badge-green">Settled</span>`}
+              ${c.balance_due > 0 ? `<button class="btn btn-accent btn-sm" onclick="sendReminder(${c.id})">Remind</button>` : `<span class="badge badge-green">Settled</span>`}
             </div>
           </td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   window.sendReminder = async function (customerId) {
@@ -253,11 +253,11 @@
 
   async function loadVillages() {
     const data = await Dharti.api("/api/villages");
-    document.getElementById("adm-villages-wrap").innerHTML = `<table>
+    Dharti.paginateTable(document.getElementById("adm-villages-wrap"), data.villages, (rows, startIdx) => `<table>
       <thead><tr><th>#</th><th>Village</th><th>Tehsil</th><th class="num">Distance</th><th class="num">Registered</th><th class="num">Jobs</th><th class="num">Billed</th><th class="num">Amount Owed</th></tr></thead>
       <tbody id="adm-villages-body">
-        ${data.villages.map((v, i) => `<tr>
-          <td>${i + 1}</td>
+        ${rows.map((v, i) => `<tr>
+          <td>${startIdx + i + 1}</td>
           <td><strong>${Dharti.esc(v.name)}</strong></td>
           <td>${Dharti.esc(v.tehsil)}</td>
           <td class="num">${v.distance_km} km</td>
@@ -267,7 +267,7 @@
           <td class="num" style="color:${v.balance_due > 0 ? "var(--red)" : "var(--text-muted)"};font-weight:${v.balance_due > 0 ? "700" : "400"};">${Dharti.inr(v.balance_due)}</td>
         </tr>`).join("")}
       </tbody>
-    </table>`;
+    </table>`, 10);
   }
 
   // Event bindings
