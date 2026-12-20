@@ -149,6 +149,23 @@ def normalize_phone(raw: str) -> str:
     return digits
 
 
+def validate_not_past(booking_date: str, start_time: str | None = None, pricing_unit: str = "hour") -> str | None:
+    """Return an error string if the requested booking date or start time is in the past."""
+    now = datetime.now()
+    today_str = now.date().isoformat()
+    if booking_date < today_str:
+        return "You cannot book a past date. Please choose today or a future date."
+    if booking_date == today_str and pricing_unit != "day" and start_time:
+        try:
+            slot_min = time_to_minutes(start_time)
+        except ValueError:
+            return f"Invalid start time: {start_time}"
+        now_min = now.hour * 60 + now.minute
+        if slot_min < now_min:
+            return f"Start time {start_time} has already passed today (current time is {now.strftime('%H:%M')}). Please pick a later time or a future date."
+    return None
+
+
 def login_required(fn):
     @functools.wraps(fn)
     def wrapper(*args, **kwargs):
@@ -505,6 +522,10 @@ def api_availability_check():
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
 
+    past_err = validate_not_past(booking_date, start_time, service["pricing_unit"])
+    if past_err:
+        return jsonify({"error": past_err}), 400
+
     res = check_slot_options(
         db,
         service_row=service,
@@ -702,6 +723,10 @@ def api_create_booking():
     village = db.execute("SELECT * FROM villages WHERE id = ?", (int(village_id),)).fetchone()
     if not village:
         return jsonify({"error": "Invalid village selected."}), 400
+
+    past_err = validate_not_past(booking_date, start_time, service["pricing_unit"])
+    if past_err:
+        return jsonify({"error": past_err}), 400
 
     if service["pricing_unit"] == "acre" and land_acres <= 0:
         land_acres = quantity
@@ -2526,6 +2551,10 @@ def api_callcenter_create_booking():
     village = db.execute("SELECT * FROM villages WHERE id = ?", (int(village_id),)).fetchone()
     if not village:
         return jsonify({"error": "Invalid village selected."}), 400
+
+    past_err = validate_not_past(booking_date, start_time, service["pricing_unit"])
+    if past_err:
+        return jsonify({"error": past_err}), 400
 
     if service["pricing_unit"] == "acre" and land_acres <= 0:
         land_acres = quantity

@@ -111,8 +111,48 @@
       `<option value="${Dharti.esc(s.code)}">${Dharti.esc(s.name_en)} (${Dharti.esc(s.name_hi)}) — ₹${s.rate}/${s.pricing_unit}</option>`
     ).join("");
 
-    document.getElementById("cb-date").value = todayISO();
+    const cbDate = document.getElementById("cb-date");
+    const today = todayISO();
+    cbDate.min = today;
+    cbDate.value = today;
+    syncCallcenterTimes();
+    cbDate.addEventListener("change", () => {
+      const minDate = todayISO();
+      cbDate.min = minDate;
+      if (cbDate.value && cbDate.value < minDate) {
+        cbDate.value = minDate;
+        Dharti.toast("Past dates cannot be booked. Date set to today.", "error");
+      }
+      syncCallcenterTimes();
+    });
     syncServiceFields();
+  }
+
+  function syncCallcenterTimes() {
+    const cbDate = document.getElementById("cb-date");
+    const cbTime = document.getElementById("cb-time");
+    if (!cbDate || !cbTime) return;
+    const isToday = cbDate.value === todayISO();
+    const now = new Date();
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    let firstValid = null;
+    Array.from(cbTime.options).forEach((opt) => {
+      const [hh, mm] = opt.value.split(":").map(Number);
+      const slotMin = hh * 60 + (mm || 0);
+      const isPast = isToday && slotMin < nowMin;
+      opt.disabled = isPast;
+      opt.hidden = isPast;
+      if (!isPast && !firstValid) firstValid = opt.value;
+    });
+    const curOpt = cbTime.options[cbTime.selectedIndex];
+    if ((!curOpt || curOpt.disabled) && firstValid) {
+      cbTime.value = firstValid;
+    } else if (!firstValid && isToday) {
+      const tom = new Date();
+      tom.setDate(tom.getDate() + 1);
+      cbDate.value = `${tom.getFullYear()}-${String(tom.getMonth() + 1).padStart(2, "0")}-${String(tom.getDate()).padStart(2, "0")}`;
+      syncCallcenterTimes();
+    }
   }
 
   function syncServiceFields() {

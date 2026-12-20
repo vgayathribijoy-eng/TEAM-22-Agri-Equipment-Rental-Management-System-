@@ -26,6 +26,24 @@
     return `${y}-${m}-${d}`;
   }
 
+  function nowMinutes() {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  }
+
+  function isPastHour(dateIso, hour) {
+    if (dateIso < todayIso()) return true;
+    if (dateIso > todayIso()) return false;
+    return hour * 60 < nowMinutes();
+  }
+
+  function firstBookableHour(dateIso) {
+    for (let h = 6; h <= 19; h++) {
+      if (!isPastHour(dateIso, h)) return h;
+    }
+    return null;
+  }
+
   function shiftIsoDate(iso, deltaDays) {
     const [y, m, d] = iso.split("-").map(Number);
     const dt = new Date(y, m - 1, d + deltaDays);
@@ -95,17 +113,23 @@
     fetching: false,
   };
 
-  // Honor optional URL params
+  // Honor optional URL params (clamp past dates to today)
   const qp = new URLSearchParams(window.location.search);
   if (qp.get("date") && /^\d{4}-\d{2}-\d{2}$/.test(qp.get("date"))) {
-    state.date = qp.get("date");
+    state.date = qp.get("date") < todayIso() ? todayIso() : qp.get("date");
   }
   if (qp.get("service_code")) {
     state.serviceCode = qp.get("service_code");
   } else if (qp.get("service")) {
     state.serviceCode = qp.get("service");
   }
+  dateInput.min = todayIso();
   dateInput.value = state.date;
+
+  const initValidHour = firstBookableHour(state.date);
+  if (initValidHour !== null && isPastHour(state.date, state.selectedHour)) {
+    state.selectedHour = initValidHour;
+  }
 
   function populateServiceOptions(services) {
     if (state.servicesLoaded || !serviceSelect || !Array.isArray(services)) return;
@@ -119,12 +143,30 @@
     }
   }
 
+  function syncDateControls() {
+    const today = todayIso();
+    dateInput.min = today;
+    if (prevBtn) {
+      prevBtn.disabled = state.date <= today;
+    }
+  }
+
   function renderTimePills() {
     if (!timePillsEl) return;
+    syncDateControls();
+    const firstValid = firstBookableHour(state.date);
+    if (firstValid !== null && isPastHour(state.date, state.selectedHour)) {
+      state.selectedHour = firstValid;
+    }
     let html = "";
     for (let h = 6; h <= 19; h++) {
+      if (isPastHour(state.date, h)) continue;
       const active = state.selectedHour === h ? " active" : "";
       html += `<button type="button" class="time-pill${active}" data-hour="${h}">${Dharti.esc(fmtHourShort(h))}</button>`;
+    }
+    if (!html) {
+      timePillsEl.innerHTML = `<span class="muted" style="font-size:0.86rem;">No remaining time slots today. Please pick Tomorrow or a later date.</span>`;
+      return;
     }
     timePillsEl.innerHTML = html;
     timePillsEl.querySelectorAll("[data-hour]").forEach((btn) => {
@@ -331,6 +373,7 @@
       } else {
         renderCustomerView(board);
       }
+      renderTimePills();
     } catch (err) {
       boardArea.innerHTML = `<div class="alert alert-error">${Dharti.esc(err.message || "Failed to load availability board.")}</div>`;
     } finally {
@@ -342,26 +385,43 @@
   // Event wiring
   dateInput.addEventListener("change", () => {
     if (dateInput.value) {
-      state.date = dateInput.value;
+      const today = todayIso();
+      if (dateInput.value < today) {
+        state.date = today;
+        dateInput.value = today;
+        Dharti.toast("Past dates are not available. Showing today.", "error");
+      } else {
+        state.date = dateInput.value;
+      }
+      renderTimePills();
       fetchBoard({ showLoading: true });
     }
   });
 
   prevBtn.addEventListener("click", () => {
-    state.date = shiftIsoDate(state.date, -1);
+    const today = todayIso();
+    const prevDate = shiftIsoDate(state.date, -1);
+    if (prevDate < today) {
+      state.date = today;
+    } else {
+      state.date = prevDate;
+    }
     dateInput.value = state.date;
+    renderTimePills();
     fetchBoard({ showLoading: true });
   });
 
   todayBtn.addEventListener("click", () => {
     state.date = todayIso();
     dateInput.value = state.date;
+    renderTimePills();
     fetchBoard({ showLoading: true });
   });
 
   nextBtn.addEventListener("click", () => {
     state.date = shiftIsoDate(state.date, 1);
     dateInput.value = state.date;
+    renderTimePills();
     fetchBoard({ showLoading: true });
   });
 

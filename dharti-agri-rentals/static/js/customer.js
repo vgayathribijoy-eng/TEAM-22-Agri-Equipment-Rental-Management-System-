@@ -46,18 +46,52 @@
     checkBody: document.getElementById("live-check-body"),
   };
 
-  function populateStartTimes() {
+  function todayIsoLocal() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+
+  function tomorrowIsoLocal() {
+    const dt = new Date();
+    dt.setDate(dt.getDate() + 1);
+    return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")}`;
+  }
+
+  function nowMinutesLocal() {
+    const now = new Date();
+    return now.getHours() * 60 + now.getMinutes();
+  }
+
+  function populateStartTimes(preferredVal) {
+    const today = todayIsoLocal();
+    const isToday = (els.date.value || today) === today;
+    const nowMin = nowMinutesLocal();
+    const prevVal = preferredVal || els.startTime.value || "08:00";
+
     els.startTime.innerHTML = "";
+    let firstValid = null;
     for (let h = 6; h <= 19; h++) {
       for (const m of ["00", "30"]) {
+        const slotMin = h * 60 + Number(m);
+        if (isToday && slotMin < nowMin) continue;
         const val = `${String(h).padStart(2, "0")}:${m}`;
         const opt = document.createElement("option");
         opt.value = val;
         opt.textContent = val;
-        if (val === "08:00") opt.selected = true;
         els.startTime.appendChild(opt);
+        if (!firstValid) firstValid = val;
       }
     }
+
+    if (!firstValid) {
+      // No slots remaining today; shift date to tomorrow
+      els.date.value = tomorrowIsoLocal();
+      populateStartTimes("08:00");
+      return;
+    }
+
+    const hasPrev = Array.from(els.startTime.options).some((o) => o.value === prevVal);
+    els.startTime.value = hasPrev ? prevVal : firstValid;
   }
 
   function currentService() {
@@ -637,28 +671,39 @@
     })));
     if (meta.services.length) serviceCombo.setValue(meta.services[0].code);
 
-    els.date.value = meta.today;
+    const today = todayIsoLocal();
+    els.date.min = today;
+    els.date.value = today;
 
-    // Pre-fill from query params
+    // Pre-fill from query params (clamp past dates to today)
     const qp = new URLSearchParams(window.location.search);
     if (qp.get("service") && state.servicesMap[qp.get("service")]) serviceCombo.setValue(qp.get("service"));
-    if (qp.get("date")) els.date.value = qp.get("date");
-    if (qp.get("time")) {
-      const exists = Array.from(els.startTime.options).some((o) => o.value === qp.get("time"));
-      if (exists) els.startTime.value = qp.get("time");
+    if (qp.get("date")) {
+      els.date.value = qp.get("date") < today ? today : qp.get("date");
     }
+    populateStartTimes(qp.get("time") || "08:00");
     if (qp.get("tool_category")) els.toolCat.value = qp.get("tool_category");
     if (qp.get("machine_id")) state.preferredMachineId = Number(qp.get("machine_id")) || null;
 
     updateServiceFields();
 
     // Wire events
+    els.date.addEventListener("change", () => {
+      const minDate = todayIsoLocal();
+      els.date.min = minDate;
+      if (els.date.value && els.date.value < minDate) {
+        els.date.value = minDate;
+        Dharti.toast("Past dates cannot be booked. Date set to today.", "error");
+      }
+      populateStartTimes();
+      scheduleCheck();
+    });
     els.acres.addEventListener("input", () => {
       const svc = currentService();
       if (svc && svc.pricing_unit === "acre") els.qty.value = els.acres.value;
       scheduleCheck();
     });
-    [els.date, els.startTime, els.days, els.hours, els.qty, els.toolCat].forEach((el) => {
+    [els.startTime, els.days, els.hours, els.qty, els.toolCat].forEach((el) => {
       el.addEventListener("change", scheduleCheck);
       el.addEventListener("input", scheduleCheck);
     });
