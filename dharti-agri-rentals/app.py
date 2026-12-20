@@ -363,9 +363,7 @@ def api_register():
     email = str(data.get("email", "")).strip()
     password = str(data.get("password", ""))
     village_id = data.get("village_id")
-    role = str(data.get("role", "customer")).strip().lower()
-    if role not in ("customer", "worker"):
-        role = "customer"
+    role = "customer"
 
     if len(name) < 2:
         return jsonify({"error": "Please enter your full name."}), 400
@@ -1565,9 +1563,30 @@ def api_add_operator():
     op_id = cur.lastrowid
     if assigned_machine_id:
         db.execute("UPDATE machines SET assigned_operator_id = ? WHERE id = ?", (op_id, assigned_machine_id))
+
+    # Automatically create a worker login account so they can log in immediately
+    raw_password = str(data.get("password", "")).strip() or "worker123"
+    account_created = False
+    if not db.execute("SELECT 1 FROM users WHERE phone = ?", (phone,)).fetchone():
+        default_vid = village_id
+        if not default_vid:
+            v_row = db.execute("SELECT id FROM villages ORDER BY id LIMIT 1").fetchone()
+            default_vid = v_row["id"] if v_row else None
+        db.execute(
+            """
+            INSERT INTO users (username, phone, email, name, role, village_id, password_hash)
+            VALUES (NULL, ?, ?, ?, 'worker', ?, ?)
+            """,
+            (phone, str(data.get("email", "")).strip(), name, default_vid, generate_password_hash(raw_password)),
+        )
+        account_created = True
+
     db.commit()
     row = db.execute("SELECT * FROM operators WHERE id = ?", (op_id,)).fetchone()
-    return jsonify({"operator": dict(row), "message": f"Worker {code} added."}), 201
+    msg = f"Worker {code} added."
+    if account_created:
+        msg = f"Worker {code} added & login account created (Phone: {phone}, Pass: {raw_password})."
+    return jsonify({"operator": dict(row), "account_created": account_created, "message": msg}), 201
 
 
 @app.patch("/api/operators/<int:op_id>")
@@ -1640,6 +1659,75 @@ def api_delete_operator(op_id: int):
     db.execute("DELETE FROM operators WHERE id = ?", (op_id,))
     db.commit()
     return jsonify({"ok": True, "deactivated": False, "message": f"Worker {op['code']} deleted."})
+
+
+@app.get("/api/admin/workers")
+@roles_required("admin")
+def api_admin_list_workers():
+    db = get_db()
+    rows = db.execute(
+        """
+        SELECT u.id, u.name, u.phone, u.email, u.created_at,
+               v.id AS village_id, v.name AS village_name,
+               COUNT(CASE WHEN wj.status != 'cancelled' THEN 1 END) AS joined_jobs
+        FROM users u
+        LEFT JOIN villages v ON v.id = u.village_id
+        LEFT JOIN worker_jobs wj ON wj.worker_id = u.id
+        WHERE u.role = 'worker'
+        GROUP BY u.id
+        ORDER BY u.id DESC
+        """
+    ).fetchall()
+    return jsonify({"workers": [dict(r) for r in rows]})
+
+
+@app.post("/api/admin/workers")
+@roles_required("admin")
+def api_admin_create_worker():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "")).strip()
+    phone = normalize_phone(data.get("phone", ""))
+    email = str(data.get("email", "")).strip()
+    password = str(data.get("password", ""))
+    village_id = data.get("village_id") or None
+
+    if len(name) < 2:
+        return jsonify({"error": "Worker full name is required."}), 400
+    if len(phone) != 10:
+        return jsonify({"error": "Valid 10-digit mobile number is required."}), 400
+    if len(password) < 4:
+        return jsonify({"error": "Password must be at least 4 characters."}), 400
+
+    db = get_db()
+    if db.execute("SELECT 1 FROM users WHERE phone = ?", (phone,)).fetchone():
+        return jsonify({"error": "An account with this phone number already exists."}), 409
+
+    if village_id:
+        v = db.execute("SELECT id FROM villages WHERE id = ?", (int(village_id),)).fetchone()
+        if not v:
+            return jsonify({"error": "Selected village was not found."}), 400
+        vid = v["id"]
+    else:
+        v = db.execute("SELECT id FROM villages ORDER BY id LIMIT 1").fetchone()
+        vid = v["id"] if v else None
+
+    cur = db.execute(
+        """
+        INSERT INTO users (username, phone, email, name, role, village_id, password_hash)
+        VALUES (NULL, ?, ?, ?, 'worker', ?, ?)
+        """,
+        (phone, email, name, vid, generate_password_hash(password)),
+    )
+    db.commit()
+    row = db.execute(
+        """
+        SELECT u.id, u.name, u.phone, u.email, u.created_at, v.name AS village_name
+        FROM users u LEFT JOIN villages v ON v.id = u.village_id
+        WHERE u.id = ?
+        """,
+        (cur.lastrowid,),
+    ).fetchone()
+    return jsonify({"worker": dict(row), "message": f"Worker account created for {name}."}), 201
 
 
 @app.route("/api/timeslots", methods=["GET", "POST"])

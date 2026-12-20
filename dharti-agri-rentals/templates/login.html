@@ -79,13 +79,6 @@
           </select>
         </div>
         <div class="form-group">
-          <label for="signup-role">Account Type</label>
-          <select id="signup-role" required>
-            <option value="customer">Farmer / Customer</option>
-            <option value="worker">Worker (Can also book &amp; buy)</option>
-          </select>
-        </div>
-        <div class="form-group">
           <label for="signup-password">Create Password</label>
           <input id="signup-password" type="password" required minlength="4" placeholder="At least 4 characters" />
           <span class="field-hint">Use your phone number and this password to log in anytime.</span>
@@ -172,7 +165,6 @@
           phone: document.getElementById("signup-phone").value.trim(),
           email: document.getElementById("signup-email").value.trim(),
           village_id: document.getElementById("signup-village").value,
-          role: document.getElementById("signup-role").value,
           password: document.getElementById("signup-password").value,
         },
       });

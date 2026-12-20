@@ -590,6 +590,7 @@
       assigned_machine_id: document.getElementById("wm-machine").value || null,
       daily_wage: Number(document.getElementById("wm-wage").value || 600),
       skills: document.getElementById("wm-skills").value.trim(),
+      password: document.getElementById("wm-password").value.trim(),
     };
     try {
       const res = await Dharti.api(id ? `/api/operators/${id}` : "/api/operators", {
