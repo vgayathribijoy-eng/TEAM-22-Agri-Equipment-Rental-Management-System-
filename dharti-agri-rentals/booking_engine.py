@@ -89,7 +89,18 @@ def _active_bookings_overlapping_date(conn, target_date: str, end_date: str | No
     return conn.execute(sql, params).fetchall()
 
 
-def is_machine_free(bookings, machine_id: int, target_date: str, end_date: str, start_min: int, end_min: int) -> bool:
+def _blocked_slots_overlapping_date(conn, target_date: str, end_date: str | None = None):
+    ed = end_date or target_date
+    return conn.execute(
+        """
+        SELECT * FROM blocked_slots
+        WHERE block_date >= ? AND block_date <= ?
+        """,
+        (target_date, ed),
+    ).fetchall()
+
+
+def is_machine_free(bookings, machine_id: int, target_date: str, end_date: str, start_min: int, end_min: int, blocked_slots=None) -> bool:
     for b in bookings:
         if b["machine_id"] != machine_id and b["coupled_tractor_id"] != machine_id:
             continue
@@ -101,6 +112,16 @@ def is_machine_free(bookings, machine_id: int, target_date: str, end_date: str, 
             b_s = time_to_minutes(b["start_time"])
             b_e = time_to_minutes(b["end_time"])
             if intervals_overlap(start_min, end_min, b_s, b_e):
+                return False
+    if blocked_slots:
+        for bs in blocked_slots:
+            if bs["machine_id"] is not None and bs["machine_id"] != machine_id:
+                continue
+            if bs["block_date"] < target_date or bs["block_date"] > end_date:
+                continue
+            s_min = time_to_minutes(bs["start_time"])
+            e_min = time_to_minutes(bs["end_time"])
+            if intervals_overlap(start_min, end_min, s_min, e_min):
                 return False
     return True
 
@@ -248,6 +269,29 @@ def check_slot_options(
     start_min = time_to_minutes(eff_start)
     end_min = time_to_minutes(eff_end)
     overlapping = _active_bookings_overlapping_date(conn, booking_date, end_date, exclude_booking_id)
+    blocked_slots = _blocked_slots_overlapping_date(conn, booking_date, end_date)
+
+    # Check if requested slot is outside all enabled time_slots when time_slots exist
+    if unit != "day":
+        enabled_slots = conn.execute(
+            "SELECT * FROM time_slots WHERE is_enabled = 1 ORDER BY start_time"
+        ).fetchall()
+        if enabled_slots:
+            # Allow if start_time matches any enabled slot OR falls within overall enabled range
+            min_s = min(time_to_minutes(s["start_time"]) for s in enabled_slots)
+            max_e = max(time_to_minutes(s["end_time"]) for s in enabled_slots)
+            if start_min < min_s or end_min > max_e:
+                return {
+                    "available": False,
+                    "reason": f"Selected time ({eff_start}–{eff_end}) is outside Admin-enabled booking hours ({minutes_to_time(min_s)}–{minutes_to_time(max_e)}).",
+                    "end_date": end_date,
+                    "start_time": eff_start,
+                    "end_time": eff_end,
+                    "duration_hours": duration_hours,
+                    "free_machines": [],
+                    "free_tractors": [],
+                    "free_operators": [],
+                }
 
     # Determine allowed machine categories
     if service_code == "small_tools":
@@ -267,7 +311,7 @@ def check_slot_options(
     ).fetchall()
     free_machines = [
         dict(m) for m in cand_machines
-        if is_machine_free(overlapping, m["id"], booking_date, end_date, start_min, end_min)
+        if is_machine_free(overlapping, m["id"], booking_date, end_date, start_min, end_min, blocked_slots)
     ]
 
     # Coupled tractor check (Seed Drill & Straw Reaper are pulled by our tractor)
@@ -278,7 +322,7 @@ def check_slot_options(
         ).fetchall()
         free_tractors = [
             dict(t) for t in all_tractors
-            if is_machine_free(overlapping, t["id"], booking_date, end_date, start_min, end_min)
+            if is_machine_free(overlapping, t["id"], booking_date, end_date, start_min, end_min, blocked_slots)
         ]
 
     # Operator check
@@ -319,17 +363,22 @@ def check_slot_options(
             if not selected_operator:
                 reason = f"The selected operator is already assigned during {eff_start}–{eff_end}. Please choose another operator or time slot."
         else:
-            # Prefer operator whose primary skill matches first
-            def op_sort_key(op):
-                skills = [s.strip().lower() for s in op["skills"].split(",")]
-                primary_match = 0 if (skills and skills[0] == service_code) else 1
-                busy_count = sum(1 for b in overlapping if b["operator_id"] == op["id"])
-                return (primary_match, busy_count, op["code"])
-            free_operators.sort(key=op_sort_key)
-            selected_operator = free_operators[0]
+            assigned_op_id = selected_machine.get("assigned_operator_id") if selected_machine else None
+            if assigned_op_id:
+                selected_operator = next((op for op in free_operators if op["id"] == int(assigned_op_id)), None)
+            if not selected_operator:
+                # Prefer operator whose primary skill matches first
+                def op_sort_key(op):
+                    skills = [s.strip().lower() for s in op["skills"].split(",")]
+                    primary_match = 0 if (skills and skills[0] == service_code) else 1
+                    busy_count = sum(1 for b in overlapping if b["operator_id"] == op["id"])
+                    return (primary_match, busy_count, op["code"])
+                free_operators.sort(key=op_sort_key)
+                selected_operator = free_operators[0]
 
-    # Compute pricing preview using selected machine deposit if applicable
-    rate = float(service_row["rate"])
+    # Compute pricing preview using machine rental_price override if configured
+    custom_price = float(selected_machine.get("rental_price") or 0) if selected_machine else 0.0
+    rate = custom_price if custom_price > 0 else float(service_row["rate"])
     subtotal = round(rate * float(effective_qty), 2)
     deposit = 0.0
     if selected_machine and float(selected_machine.get("deposit_amount") or 0) > 0:

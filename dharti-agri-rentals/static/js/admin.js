@@ -7,6 +7,8 @@
     meta: null,
     machines: [],
     operators: [],
+    timeSlots: [],
+    blockedSlots: [],
     bookingsById: {},
   };
 
@@ -15,6 +17,7 @@
       loadBookings(),
       loadFleet(),
       loadOperators(),
+      loadTimeSlots(),
       loadExpenses(),
       loadFarmers(),
       loadVillages(),
@@ -112,26 +115,70 @@
       `<option value="${m.id}">${Dharti.esc(m.unit_code)} — ${Dharti.esc(m.name)}</option>`
     ).join("");
 
+    const mOptionsAll = `<option value="">All Machines (Global)</option>` + data.machines.map((m) =>
+      `<option value="${m.id}">${Dharti.esc(m.unit_code)} — ${Dharti.esc(m.name)}</option>`
+    ).join("");
+    const mOptionsNone = `<option value="">None (Unassigned)</option>` + data.machines.map((m) =>
+      `<option value="${m.id}">${Dharti.esc(m.unit_code)} — ${Dharti.esc(m.name)}</option>`
+    ).join("");
+    ["bs-machine", "ts-machine"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = mOptionsAll;
+    });
+    const wmM = document.getElementById("wm-machine");
+    if (wmM) wmM.innerHTML = mOptionsNone;
+
     Dharti.paginateTable(document.getElementById("adm-fleet-wrap"), data.machines, (rows) => `<table>
-      <thead><tr><th>Code</th><th>Machine / Tool</th><th>Category</th><th>Model</th><th class="num">Deposit</th><th class="num">Jobs Today</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Code</th><th>Machine / Tool</th><th>Category</th><th>Rental Price</th><th>Assigned Worker</th><th class="num">Jobs Today</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
         ${rows.map((m) => `<tr>
           <td><strong>${Dharti.esc(m.unit_code)}</strong></td>
-          <td>${Dharti.esc(m.name)}<br><span class="field-hint">${Dharti.esc(m.notes || "")}</span></td>
+          <td>${Dharti.esc(m.name)}<br><span class="field-hint">${Dharti.esc(m.brand_model || "")} ${m.notes ? `• ${Dharti.esc(m.notes)}` : ""}</span></td>
           <td>${Dharti.esc(Dharti.categoryLabel(m.category))}</td>
-          <td>${Dharti.esc(m.brand_model)}</td>
-          <td class="num">${m.deposit_amount > 0 ? Dharti.inr(m.deposit_amount) : "—"}</td>
+          <td>${m.rental_price > 0 ? `<strong>${Dharti.inr(m.rental_price)}</strong>` : `<span class="field-hint">Category rate</span>`}${m.deposit_amount > 0 ? `<br><span class="field-hint">Dep: ${Dharti.inr(m.deposit_amount)}</span>` : ""}</td>
+          <td>${m.assigned_operator_name ? `<strong>${Dharti.esc(m.assigned_operator_name)}</strong><br><span class="field-hint">${Dharti.esc(m.assigned_operator_code)}</span>` : `<span class="field-hint">Unassigned</span>`}</td>
           <td class="num">${m.jobs_today}</td>
           <td>${Dharti.statusBadge(m.status)}</td>
           <td>
-            <button class="btn btn-outline btn-sm" onclick="toggleMachineStatus(${m.id}, '${m.status === "active" ? "maintenance" : "active"}')">
-              ${m.status === "active" ? "Mark Maintenance" : "Mark Active"}
-            </button>
+            <div class="flex gap-1" style="flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="openEditMachine(${m.id})">Edit</button>
+              <button class="btn btn-outline btn-sm" onclick="toggleMachineStatus(${m.id}, '${m.status === "active" ? "maintenance" : "active"}')">
+                ${m.status === "active" ? "Maintenance" : "Activate"}
+              </button>
+              <button class="btn btn-danger btn-sm" onclick="deleteMachine(${m.id}, '${Dharti.esc(m.unit_code)}')">Delete</button>
+            </div>
           </td>
         </tr>`).join("")}
       </tbody>
     </table>`, 10);
   }
+
+  window.openEditMachine = function (id) {
+    const m = state.machines.find((x) => x.id === id);
+    if (!m) return;
+    document.getElementById("em-id").value = m.id;
+    document.getElementById("em-title").textContent = `Edit Machine ${m.unit_code}`;
+    document.getElementById("em-name").value = m.name || "";
+    document.getElementById("em-cat").value = m.category || "";
+    document.getElementById("em-model").value = m.brand_model || "";
+    document.getElementById("em-price").value = m.rental_price || 0;
+    document.getElementById("em-dep").value = m.deposit_amount || 0;
+    document.getElementById("em-status").value = m.status || "active";
+    document.getElementById("em-worker").value = m.assigned_operator_id || "";
+    document.getElementById("em-notes").value = m.notes || "";
+    Dharti.openModal("edit-machine-modal");
+  };
+
+  window.deleteMachine = async function (id, code) {
+    if (!confirm(`Are you sure you want to delete machine ${code}?`)) return;
+    try {
+      const res = await Dharti.api(`/api/machines/${id}`, { method: "DELETE" });
+      Dharti.toast(res.message || "Machine deleted.", "success");
+      await loadFleet();
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  };
 
   window.toggleMachineStatus = async function (id, newStatus) {
     try {
@@ -150,29 +197,149 @@
     const activeCount = data.operators.filter((o) => o.status === "active").length;
     document.getElementById("ak-ops").textContent = `${activeCount}/${data.operators.length}`;
 
+    const opOptions = `<option value="">None (Unassigned)</option>` + data.operators.map((op) =>
+      `<option value="${op.id}">${Dharti.esc(op.code)} — ${Dharti.esc(op.name)}</option>`
+    ).join("");
+    ["nm-worker", "em-worker"].forEach((id) => {
+      const el = document.getElementById(id);
+      if (el) el.innerHTML = opOptions;
+    });
+
     Dharti.paginateTable(document.getElementById("adm-ops-wrap"), data.operators, (rows) => `<table>
-      <thead><tr><th>Code</th><th>Operator</th><th>Phone</th><th>Skills</th><th>Shift</th><th class="num">Hrs Booked</th><th>Assigned Jobs (${Dharti.fmtDate(data.date)})</th><th>Status</th><th>Action</th></tr></thead>
+      <thead><tr><th>Worker ID</th><th>Worker Details</th><th>Phone &amp; Address</th><th>Assigned Machine(s)</th><th>Availability (${Dharti.fmtDate(data.date)})</th><th>Status</th><th>Actions</th></tr></thead>
       <tbody>
         ${rows.map((op) => `<tr>
           <td><strong>${Dharti.esc(op.code)}</strong></td>
-          <td><strong>${Dharti.esc(op.name)}</strong><br><span class="field-hint">${Dharti.esc(op.village_name || "")} • Wage ${Dharti.inr(op.daily_wage)}</span></td>
-          <td>${Dharti.esc(op.phone)}</td>
-          <td style="font-size:0.78rem;">${Dharti.esc(op.skills)}</td>
-          <td>${op.shift_start}–${op.shift_end}</td>
-          <td class="num"><strong>${op.booked_hours}h</strong></td>
+          <td><strong>${Dharti.esc(op.name)}</strong><br><span class="field-hint">${Dharti.esc(op.skills)} • Wage ${Dharti.inr(op.daily_wage)}</span></td>
+          <td>${Dharti.esc(op.phone)}<br><span class="field-hint">${Dharti.esc(op.address || op.village_name || "—")}</span></td>
+          <td>${op.assigned_machines && op.assigned_machines.length
+            ? op.assigned_machines.map((m) => `<span class="badge badge-blue">${Dharti.esc(m.unit_code)}</span>`).join(" ")
+            : `<span class="field-hint">Unassigned</span>`}</td>
           <td>${op.jobs_on_date.length
             ? op.jobs_on_date.map((j) => `<div style="font-size:0.8rem;"><strong>${j.start_time}–${j.end_time}</strong> ${Dharti.esc(j.unit_code)} (${Dharti.esc(j.village_name)})</div>`).join("")
-            : `<span class="badge badge-green">Completely Free</span>`}</td>
+            : `<span class="badge badge-green">Available (${op.shift_start}–${op.shift_end})</span>`}</td>
           <td>${Dharti.statusBadge(op.status)}</td>
           <td>
-            <button class="btn btn-outline btn-sm" onclick="toggleOpStatus(${op.id}, '${op.status === "active" ? "on_leave" : "active"}')">
-              ${op.status === "active" ? "Set Leave" : "Set Active"}
-            </button>
+            <div class="flex gap-1" style="flex-wrap:wrap;">
+              <button class="btn btn-outline btn-sm" onclick="openEditWorker(${op.id})">Edit</button>
+              <button class="btn btn-outline btn-sm" onclick="toggleOpStatus(${op.id}, '${op.status === "active" ? "inactive" : "active"}')">
+                ${op.status === "active" ? "Deactivate" : "Activate"}
+              </button>
+              <button class="btn btn-danger btn-sm" onclick="deleteWorker(${op.id}, '${Dharti.esc(op.code)}')">Delete</button>
+            </div>
           </td>
         </tr>`).join("")}
       </tbody>
     </table>`, 10);
   }
+
+  window.openEditWorker = function (id) {
+    const op = state.operators.find((x) => x.id === id);
+    if (!op) return;
+    document.getElementById("wm-id").value = op.id;
+    document.getElementById("wm-title").textContent = `Edit Worker ${op.code}`;
+    document.getElementById("wm-code").value = op.code || "";
+    document.getElementById("wm-code").disabled = true;
+    document.getElementById("wm-name").value = op.name || "";
+    document.getElementById("wm-phone").value = op.phone || "";
+    document.getElementById("wm-status").value = op.status || "active";
+    document.getElementById("wm-address").value = op.address || "";
+    document.getElementById("wm-wage").value = op.daily_wage || 600;
+    document.getElementById("wm-skills").value = op.skills || "";
+    document.getElementById("wm-machine").value = (op.assigned_machines && op.assigned_machines[0]) ? op.assigned_machines[0].id : "";
+    Dharti.openModal("worker-modal");
+  };
+
+  window.deleteWorker = async function (id, code) {
+    if (!confirm(`Are you sure you want to delete worker ${code}?`)) return;
+    try {
+      const res = await Dharti.api(`/api/operators/${id}`, { method: "DELETE" });
+      Dharti.toast(res.message || "Worker deleted.", "success");
+      await Promise.all([loadOperators(), loadFleet()]);
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  };
+
+  async function loadTimeSlots() {
+    const data = await Dharti.api("/api/timeslots");
+    state.timeSlots = data.time_slots || [];
+    state.blockedSlots = data.blocked_slots || [];
+
+    const slotsWrap = document.getElementById("adm-slots-wrap");
+    if (!state.timeSlots.length) {
+      slotsWrap.innerHTML = `<div class="empty-state">No time slots configured.</div>`;
+    } else {
+      slotsWrap.innerHTML = `<table>
+        <thead><tr><th>Label</th><th>Hours</th><th>Machine</th><th>Status</th><th>Actions</th></tr></thead>
+        <tbody>
+          ${state.timeSlots.map((s) => `<tr>
+            <td><strong>${Dharti.esc(s.label)}</strong></td>
+            <td>${s.start_time} – ${s.end_time}</td>
+            <td>${s.unit_code ? Dharti.esc(s.unit_code) : `<span class="field-hint">All Machines</span>`}</td>
+            <td>${s.is_enabled ? `<span class="badge badge-green">Enabled</span>` : `<span class="badge badge-slate">Disabled</span>`}</td>
+            <td>
+              <div class="flex gap-1">
+                <button class="btn btn-outline btn-sm" onclick="openEditSlot(${s.id})">Edit</button>
+                <button class="btn btn-outline btn-sm" onclick="toggleSlot(${s.id}, ${s.is_enabled ? 0 : 1})">${s.is_enabled ? "Disable" : "Enable"}</button>
+                <button class="btn btn-danger btn-sm" onclick="deleteSlot(${s.id})">Delete</button>
+              </div>
+            </td>
+          </tr>`).join("")}
+        </tbody>
+      </table>`;
+    }
+
+    const blkWrap = document.getElementById("adm-blocked-wrap");
+    if (!state.blockedSlots.length) {
+      blkWrap.innerHTML = `<div class="empty-state">No blocked dates or slots.</div>`;
+    } else {
+      blkWrap.innerHTML = `<table>
+        <thead><tr><th>Date &amp; Time</th><th>Machine</th><th>Reason</th><th></th></tr></thead>
+        <tbody>
+          ${state.blockedSlots.map((b) => `<tr>
+            <td><strong>${Dharti.fmtDate(b.block_date)}</strong><br><span class="field-hint">${b.start_time}–${b.end_time}</span></td>
+            <td>${b.unit_code ? Dharti.esc(b.unit_code) : "All"}</td>
+            <td>${Dharti.esc(b.reason || "—")}</td>
+            <td><button class="btn btn-danger btn-sm" onclick="deleteBlockedSlot(${b.id})">Unblock</button></td>
+          </tr>`).join("")}
+        </tbody>
+      </table>`;
+    }
+  }
+
+  window.openEditSlot = function (id) {
+    const s = state.timeSlots.find((x) => x.id === id);
+    if (!s) return;
+    document.getElementById("ts-id").value = s.id;
+    document.getElementById("ts-title").textContent = "Edit Time Slot";
+    document.getElementById("ts-label").value = s.label;
+    document.getElementById("ts-start").value = s.start_time;
+    document.getElementById("ts-end").value = s.end_time;
+    document.getElementById("ts-machine").value = s.machine_id || "";
+    document.getElementById("ts-enabled").value = s.is_enabled ? "1" : "0";
+    Dharti.openModal("timeslot-modal");
+  };
+
+  window.toggleSlot = async function (id, enabled) {
+    await Dharti.api(`/api/timeslots/${id}`, { method: "PATCH", body: { is_enabled: Boolean(enabled) } });
+    Dharti.toast(`Time slot ${enabled ? "enabled" : "disabled"}.`, "success");
+    await loadTimeSlots();
+  };
+
+  window.deleteSlot = async function (id) {
+    if (!confirm("Delete this booking time slot?")) return;
+    await Dharti.api(`/api/timeslots/${id}`, { method: "DELETE" });
+    Dharti.toast("Time slot deleted.", "success");
+    await loadTimeSlots();
+  };
+
+  window.deleteBlockedSlot = async function (id) {
+    if (!confirm("Remove this blocked date/slot?")) return;
+    await Dharti.api(`/api/blocked-slots/${id}`, { method: "DELETE" });
+    Dharti.toast("Slot unblocked.", "success");
+    await loadTimeSlots();
+  };
 
   window.toggleOpStatus = async function (id, newStatus) {
     try {
@@ -362,6 +529,9 @@
           name: document.getElementById("nm-name").value.trim(),
           brand_model: document.getElementById("nm-model").value.trim(),
           deposit_amount: Number(document.getElementById("nm-dep").value || 0),
+          rental_price: Number(document.getElementById("nm-price").value || 0),
+          assigned_operator_id: document.getElementById("nm-worker").value || null,
+          notes: document.getElementById("nm-notes").value.trim(),
           quantity: Number(document.getElementById("nm-qty").value || 1),
         },
       });
@@ -369,7 +539,117 @@
       document.getElementById("add-machine-form").reset();
       document.getElementById("nm-custom-cat-group").style.display = "none";
       Dharti.toast(`Added ${res.count || 1} machine(s) to fleet.`, "success");
-      await loadFleet();
+      await Promise.all([loadFleet(), loadOperators()]);
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("edit-machine-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("em-id").value;
+    try {
+      await Dharti.api(`/api/machines/${id}`, {
+        method: "PATCH",
+        body: {
+          name: document.getElementById("em-name").value.trim(),
+          category: document.getElementById("em-cat").value.trim(),
+          brand_model: document.getElementById("em-model").value.trim(),
+          rental_price: Number(document.getElementById("em-price").value || 0),
+          deposit_amount: Number(document.getElementById("em-dep").value || 0),
+          status: document.getElementById("em-status").value,
+          assigned_operator_id: document.getElementById("em-worker").value || null,
+          notes: document.getElementById("em-notes").value.trim(),
+        },
+      });
+      Dharti.closeModal("edit-machine-modal");
+      Dharti.toast("Machine updated.", "success");
+      await Promise.all([loadFleet(), loadOperators()]);
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("btn-open-add-worker").addEventListener("click", () => {
+    document.getElementById("worker-form").reset();
+    document.getElementById("wm-id").value = "";
+    document.getElementById("wm-code").disabled = false;
+    document.getElementById("wm-title").textContent = "Add New Worker";
+    Dharti.openModal("worker-modal");
+  });
+
+  document.getElementById("worker-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("wm-id").value;
+    const payload = {
+      code: document.getElementById("wm-code").value.trim(),
+      name: document.getElementById("wm-name").value.trim(),
+      phone: document.getElementById("wm-phone").value.trim(),
+      status: document.getElementById("wm-status").value,
+      address: document.getElementById("wm-address").value.trim(),
+      assigned_machine_id: document.getElementById("wm-machine").value || null,
+      daily_wage: Number(document.getElementById("wm-wage").value || 600),
+      skills: document.getElementById("wm-skills").value.trim(),
+    };
+    try {
+      const res = await Dharti.api(id ? `/api/operators/${id}` : "/api/operators", {
+        method: id ? "PATCH" : "POST",
+        body: payload,
+      });
+      Dharti.closeModal("worker-modal");
+      Dharti.toast(res.message || "Worker saved.", "success");
+      await Promise.all([loadOperators(), loadFleet()]);
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("btn-open-add-slot").addEventListener("click", () => {
+    document.getElementById("timeslot-form").reset();
+    document.getElementById("ts-id").value = "";
+    document.getElementById("ts-title").textContent = "Add Time Slot";
+    Dharti.openModal("timeslot-modal");
+  });
+
+  document.getElementById("timeslot-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = document.getElementById("ts-id").value;
+    const payload = {
+      label: document.getElementById("ts-label").value.trim(),
+      start_time: document.getElementById("ts-start").value,
+      end_time: document.getElementById("ts-end").value,
+      machine_id: document.getElementById("ts-machine").value || null,
+      is_enabled: document.getElementById("ts-enabled").value === "1",
+    };
+    try {
+      const res = await Dharti.api(id ? `/api/timeslots/${id}` : "/api/timeslots", {
+        method: id ? "PATCH" : "POST",
+        body: payload,
+      });
+      Dharti.closeModal("timeslot-modal");
+      Dharti.toast(res.message || "Time slot saved.", "success");
+      await loadTimeSlots();
+    } catch (err) {
+      Dharti.toast(err.message, "error");
+    }
+  });
+
+  document.getElementById("block-slot-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const res = await Dharti.api("/api/blocked-slots", {
+        method: "POST",
+        body: {
+          machine_id: document.getElementById("bs-machine").value || null,
+          block_date: document.getElementById("bs-date").value,
+          start_time: document.getElementById("bs-start").value,
+          end_time: document.getElementById("bs-end").value,
+          reason: document.getElementById("bs-reason").value.trim(),
+        },
+      });
+      Dharti.toast(res.message || "Slot blocked.", "success");
+      document.getElementById("bs-reason").value = "";
+      await loadTimeSlots();
     } catch (err) {
       Dharti.toast(err.message, "error");
     }
@@ -390,6 +670,7 @@
     state.meta = await Dharti.api("/api/meta");
     document.getElementById("op-date").value = state.meta.today;
     document.getElementById("e-date").value = state.meta.today;
+    document.getElementById("bs-date").value = state.meta.today;
     await refreshAll();
   }
 

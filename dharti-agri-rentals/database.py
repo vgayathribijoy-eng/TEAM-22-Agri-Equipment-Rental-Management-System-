@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS machines (
     category TEXT NOT NULL,
     brand_model TEXT NOT NULL DEFAULT '',
     deposit_amount REAL NOT NULL DEFAULT 0,
+    rental_price REAL NOT NULL DEFAULT 0,
+    assigned_operator_id INTEGER,
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'maintenance', 'retired')),
     notes TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
@@ -92,6 +94,7 @@ CREATE TABLE IF NOT EXISTS operators (
     shift_end TEXT NOT NULL DEFAULT '20:00',
     daily_wage REAL NOT NULL DEFAULT 600,
     village_id INTEGER REFERENCES villages(id),
+    address TEXT NOT NULL DEFAULT '',
     status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'on_leave', 'inactive')),
     notes TEXT NOT NULL DEFAULT ''
 );
@@ -252,6 +255,26 @@ CREATE TABLE IF NOT EXISTS notifications (
     UNIQUE(booking_id, channel)
 );
 
+CREATE TABLE IF NOT EXISTS time_slots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER REFERENCES machines(id) ON DELETE CASCADE,
+    label TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    is_enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+CREATE TABLE IF NOT EXISTS blocked_slots (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    machine_id INTEGER REFERENCES machines(id) ON DELETE CASCADE,
+    block_date TEXT NOT NULL,
+    start_time TEXT NOT NULL,
+    end_time TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
 CREATE INDEX IF NOT EXISTS idx_bookings_date ON bookings(booking_date, end_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_machine ON bookings(machine_id, booking_date);
 CREATE INDEX IF NOT EXISTS idx_bookings_tractor ON bookings(coupled_tractor_id, booking_date);
@@ -388,6 +411,15 @@ def _migrate_constraints(conn: sqlite3.Connection) -> None:
         finally:
             conn.execute("PRAGMA foreign_keys = ON")
 
+    _add_missing_columns(conn, "machines", [
+        ("rental_price", "REAL NOT NULL DEFAULT 0"),
+        ("assigned_operator_id", "INTEGER"),
+    ])
+
+    _add_missing_columns(conn, "operators", [
+        ("address", "TEXT NOT NULL DEFAULT ''"),
+    ])
+
     _add_missing_columns(conn, "bookings", [
         ("address", "TEXT NOT NULL DEFAULT ''"),
         ("district", "TEXT NOT NULL DEFAULT ''"),
@@ -464,6 +496,19 @@ def _migrate_constraints(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_status ON calls(status)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_phone ON calls(caller_phone)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_calls_created ON calls(created_at)")
+    conn.execute("CREATE INDEX IF NOT EXISTS idx_blocked_slots_date ON blocked_slots(block_date)")
+
+    if conn.execute("SELECT COUNT(*) FROM time_slots").fetchone()[0] == 0:
+        conn.executemany(
+            "INSERT INTO time_slots (machine_id, label, start_time, end_time, is_enabled) VALUES (NULL, ?, ?, ?, 1)",
+            [
+                ("8 AM – 10 AM", "08:00", "10:00"),
+                ("10 AM – 12 PM", "10:00", "12:00"),
+                ("12 PM – 2 PM", "12:00", "14:00"),
+                ("2 PM – 4 PM", "14:00", "16:00"),
+                ("4 PM – 6 PM", "16:00", "18:00"),
+            ],
+        )
 
 
 def init_db() -> None:

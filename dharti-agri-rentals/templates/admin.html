@@ -23,8 +23,9 @@
 
   <div class="tabs">
     <button type="button" class="tab-btn active" data-tab="adm-bookings">Bookings</button>
-    <button type="button" class="tab-btn" data-tab="adm-fleet">Fleet &amp; Tools</button>
-    <button type="button" class="tab-btn" data-tab="adm-operators">Operators (10)</button>
+    <button type="button" class="tab-btn" data-tab="adm-fleet">Machines &amp; Fleet</button>
+    <button type="button" class="tab-btn" data-tab="adm-operators">Workers &amp; Operators</button>
+    <button type="button" class="tab-btn" data-tab="adm-timeslots">Time Slots</button>
     <button type="button" class="tab-btn" data-tab="adm-expenses">Running Costs</button>
     <button type="button" class="tab-btn" data-tab="adm-farmers">Farmers &amp; Dues</button>
     <button type="button" class="tab-btn" data-tab="adm-villages">40 Villages</button>
@@ -81,17 +82,64 @@
     </div>
   </div>
 
-  <!-- OPERATORS -->
+  <!-- OPERATORS / WORKERS -->
   <div id="adm-operators" class="tab-panel">
     <div class="card">
-      <div class="flex-between mb-2">
-        <h2 class="card-title" style="margin:0;">10 Operators &amp; Daily Schedule</h2>
-        <div class="flex gap-1" style="align-items:center;">
+      <div class="flex-between mb-2" style="flex-wrap:wrap;gap:10px;">
+        <h2 class="card-title" style="margin:0;">Workers &amp; Machine Assignments</h2>
+        <div class="flex gap-1" style="align-items:center;flex-wrap:wrap;">
           <label for="op-date" style="margin:0;">Schedule Date:</label>
           <input type="date" id="op-date" style="width:auto;" />
+          <button type="button" class="btn btn-primary btn-sm" id="btn-open-add-worker">+ Add Worker</button>
         </div>
       </div>
-      <div id="adm-ops-wrap" class="table-wrap"><div class="empty-state">Loading operators...</div></div>
+      <div id="adm-ops-wrap" class="table-wrap"><div class="empty-state">Loading workers...</div></div>
+    </div>
+  </div>
+
+  <!-- TIME SLOTS & BLOCKED DATES -->
+  <div id="adm-timeslots" class="tab-panel">
+    <div class="grid-2" style="grid-template-columns:1.15fr 0.85fr;align-items:start;">
+      <div class="card">
+        <div class="card-title">
+          <span>Booking Time Slots</span>
+          <button type="button" class="btn btn-primary btn-sm" id="btn-open-add-slot">+ Add Time Slot</button>
+        </div>
+        <div id="adm-slots-wrap" class="table-wrap"><div class="empty-state">Loading time slots...</div></div>
+      </div>
+
+      <div class="card">
+        <h2 class="card-title">Block Specific Date &amp; Time Slot</h2>
+        <form id="block-slot-form" class="form-grid" style="grid-template-columns:1fr;">
+          <div class="form-group">
+            <label for="bs-machine">Machine Scope</label>
+            <select id="bs-machine"></select>
+          </div>
+          <div class="form-group">
+            <label for="bs-date">Date *</label>
+            <input type="date" id="bs-date" required />
+          </div>
+          <div class="form-grid" style="gap:10px;">
+            <div class="form-group">
+              <label for="bs-start">Start Time *</label>
+              <input type="time" id="bs-start" value="08:00" required />
+            </div>
+            <div class="form-group">
+              <label for="bs-end">End Time *</label>
+              <input type="time" id="bs-end" value="10:00" required />
+            </div>
+          </div>
+          <div class="form-group">
+            <label for="bs-reason">Reason</label>
+            <input type="text" id="bs-reason" placeholder="e.g. Scheduled servicing or holiday" />
+          </div>
+          <button type="submit" class="btn btn-accent">Block Slot</button>
+        </form>
+        <div class="mt-2">
+          <h3 style="margin:0 0 8px;font-size:0.92rem;color:var(--primary);">Active Blocked Slots</h3>
+          <div id="adm-blocked-wrap" class="table-wrap"><div class="empty-state">No blocked slots.</div></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -270,8 +318,164 @@
         <label for="nm-dep">Deposit (₹, for Small Tools)</label>
         <input id="nm-dep" type="number" min="0" value="0" />
       </div>
+      <div class="form-group">
+        <label for="nm-price">Rental Price Override (₹)</label>
+        <input id="nm-price" type="number" min="0" step="10" value="0" placeholder="0 = use category default" />
+      </div>
+      <div class="form-group">
+        <label for="nm-worker">Assign Worker (Optional)</label>
+        <select id="nm-worker"></select>
+      </div>
+      <div class="form-group full">
+        <label for="nm-notes">Machine Description / Notes</label>
+        <input id="nm-notes" type="text" placeholder="e.g. With 6ft rotavator" />
+      </div>
       <div class="form-group full">
         <button type="submit" class="btn btn-primary">Add to Fleet</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- EDIT MACHINE MODAL -->
+<div class="modal-backdrop" id="edit-machine-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="em-title">Edit Machine</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('edit-machine-modal')">Close</button>
+    </div>
+    <form id="edit-machine-form" class="form-grid">
+      <input type="hidden" id="em-id" />
+      <div class="form-group full">
+        <label for="em-name">Machine Name *</label>
+        <input id="em-name" type="text" required />
+      </div>
+      <div class="form-group">
+        <label for="em-cat">Category *</label>
+        <input id="em-cat" type="text" required />
+      </div>
+      <div class="form-group">
+        <label for="em-model">Brand / Model</label>
+        <input id="em-model" type="text" />
+      </div>
+      <div class="form-group">
+        <label for="em-price">Rental Price (₹) *</label>
+        <input id="em-price" type="number" min="0" step="10" required />
+        <span class="field-hint">0 = use service default rate</span>
+      </div>
+      <div class="form-group">
+        <label for="em-dep">Security Deposit (₹)</label>
+        <input id="em-dep" type="number" min="0" step="10" />
+      </div>
+      <div class="form-group">
+        <label for="em-status">Availability Status *</label>
+        <select id="em-status" required>
+          <option value="active">Active (Available)</option>
+          <option value="maintenance">Under Maintenance</option>
+          <option value="retired">Retired (Unavailable)</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="em-worker">Assigned Worker</label>
+        <select id="em-worker"></select>
+      </div>
+      <div class="form-group full">
+        <label for="em-notes">Machine Description / Notes</label>
+        <input id="em-notes" type="text" />
+      </div>
+      <div class="form-group full">
+        <button type="submit" class="btn btn-primary">Save Machine Changes</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ADD / EDIT WORKER MODAL -->
+<div class="modal-backdrop" id="worker-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="wm-title">Add Worker</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('worker-modal')">Close</button>
+    </div>
+    <form id="worker-form" class="form-grid">
+      <input type="hidden" id="wm-id" />
+      <div class="form-group">
+        <label for="wm-code">Worker ID (Code)</label>
+        <input id="wm-code" type="text" placeholder="Auto-generated if blank (e.g. OP-11)" />
+      </div>
+      <div class="form-group">
+        <label for="wm-name">Worker Name *</label>
+        <input id="wm-name" type="text" required placeholder="Full name" />
+      </div>
+      <div class="form-group">
+        <label for="wm-phone">Phone Number (10 digits) *</label>
+        <input id="wm-phone" type="tel" maxlength="10" pattern="[0-9]{10}" required placeholder="10-digit mobile" />
+      </div>
+      <div class="form-group">
+        <label for="wm-status">Status *</label>
+        <select id="wm-status" required>
+          <option value="active">Active</option>
+          <option value="on_leave">On Leave</option>
+          <option value="inactive">Inactive</option>
+        </select>
+      </div>
+      <div class="form-group full">
+        <label for="wm-address">Address</label>
+        <input id="wm-address" type="text" placeholder="Village / street address" />
+      </div>
+      <div class="form-group">
+        <label for="wm-machine">Assigned Machine</label>
+        <select id="wm-machine"></select>
+      </div>
+      <div class="form-group">
+        <label for="wm-wage">Daily Wage (₹)</label>
+        <input id="wm-wage" type="number" min="0" value="600" />
+      </div>
+      <div class="form-group full">
+        <label for="wm-skills">Skills (comma-separated)</label>
+        <input id="wm-skills" type="text" value="tractor_rotavator,seed_drill" />
+      </div>
+      <div class="form-group full">
+        <button type="submit" class="btn btn-primary" id="wm-submit-btn">Save Worker</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ADD / EDIT TIME SLOT MODAL -->
+<div class="modal-backdrop" id="timeslot-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="ts-title">Add Time Slot</h3>
+      <button type="button" class="btn btn-ghost btn-sm" onclick="Dharti.closeModal('timeslot-modal')">Close</button>
+    </div>
+    <form id="timeslot-form" class="form-grid">
+      <input type="hidden" id="ts-id" />
+      <div class="form-group full">
+        <label for="ts-label">Slot Label *</label>
+        <input id="ts-label" type="text" required placeholder="e.g. 8 AM – 10 AM" />
+      </div>
+      <div class="form-group">
+        <label for="ts-start">Start Time *</label>
+        <input id="ts-start" type="time" required value="08:00" />
+      </div>
+      <div class="form-group">
+        <label for="ts-end">End Time *</label>
+        <input id="ts-end" type="time" required value="10:00" />
+      </div>
+      <div class="form-group">
+        <label for="ts-machine">Machine</label>
+        <select id="ts-machine"></select>
+      </div>
+      <div class="form-group">
+        <label for="ts-enabled">Status</label>
+        <select id="ts-enabled">
+          <option value="1">Enabled</option>
+          <option value="0">Disabled</option>
+        </select>
+      </div>
+      <div class="form-group full">
+        <button type="submit" class="btn btn-primary">Save Time Slot</button>
       </div>
     </form>
   </div>

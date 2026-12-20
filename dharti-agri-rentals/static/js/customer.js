@@ -70,16 +70,36 @@
 
     els.startTime.innerHTML = "";
     let firstValid = null;
-    for (let h = 6; h <= 19; h++) {
-      for (const m of ["00", "30"]) {
-        const slotMin = h * 60 + Number(m);
-        if (isToday && slotMin < nowMin) continue;
-        const val = `${String(h).padStart(2, "0")}:${m}`;
+    const adminSlots = (state.meta && Array.isArray(state.meta.time_slots) && state.meta.time_slots.length)
+      ? state.meta.time_slots
+      : null;
+
+    if (adminSlots) {
+      const seen = new Set();
+      adminSlots.forEach((slot) => {
+        if (seen.has(slot.start_time)) return;
+        seen.add(slot.start_time);
+        const [sh, sm] = slot.start_time.split(":").map(Number);
+        const slotMin = sh * 60 + sm;
+        if (isToday && slotMin < nowMin) return;
         const opt = document.createElement("option");
-        opt.value = val;
-        opt.textContent = val;
+        opt.value = slot.start_time;
+        opt.textContent = `${slot.label} (${slot.start_time}–${slot.end_time})`;
         els.startTime.appendChild(opt);
-        if (!firstValid) firstValid = val;
+        if (!firstValid) firstValid = slot.start_time;
+      });
+    } else {
+      for (let h = 6; h <= 19; h++) {
+        for (const m of ["00", "30"]) {
+          const slotMin = h * 60 + Number(m);
+          if (isToday && slotMin < nowMin) continue;
+          const val = `${String(h).padStart(2, "0")}:${m}`;
+          const opt = document.createElement("option");
+          opt.value = val;
+          opt.textContent = val;
+          els.startTime.appendChild(opt);
+          if (!firstValid) firstValid = val;
+        }
       }
     }
 

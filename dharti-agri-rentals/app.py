@@ -474,12 +474,18 @@ def api_meta():
     }
     active_ops = db.execute("SELECT COUNT(*) AS cnt FROM operators WHERE status = 'active'").fetchone()["cnt"]
     total_ops = db.execute("SELECT COUNT(*) AS cnt FROM operators").fetchone()["cnt"]
+    time_slots = [
+        dict(r) for r in db.execute(
+            "SELECT id, machine_id, label, start_time, end_time FROM time_slots WHERE is_enabled = 1 ORDER BY start_time"
+        ).fetchall()
+    ]
     return jsonify({
         "villages": villages,
         "services": services,
         "fleet_counts": fleet_counts,
         "active_operators": active_ops,
         "total_operators": total_ops,
+        "time_slots": time_slots,
         "today": date.today().isoformat(),
         "current_season": determine_season(date.today().isoformat()),
         "work_hours": {"start": WORK_START_HOUR, "end": WORK_END_HOUR},
@@ -1293,10 +1299,13 @@ def api_list_machines():
     rows = db.execute(
         """
         SELECT m.*,
+               op.name AS assigned_operator_name,
+               op.code AS assigned_operator_code,
                (SELECT COUNT(*) FROM bookings b
                 WHERE (b.machine_id = m.id OR b.coupled_tractor_id = m.id)
                   AND b.booking_date = ? AND b.status != 'cancelled') AS jobs_today
         FROM machines m
+        LEFT JOIN operators op ON op.id = m.assigned_operator_id
         ORDER BY m.category, m.unit_code
         """,
         (today,),
@@ -1346,6 +1355,8 @@ def api_add_machine():
     base_name = str(data.get("name", "")).strip()
     custom_code = str(data.get("unit_code", "")).strip().upper()
     deposit_amount = max(0.0, float(data.get("deposit_amount", 0) or 0))
+    rental_price = max(0.0, float(data.get("rental_price", 0) or 0))
+    assigned_op_id = int(data["assigned_operator_id"]) if data.get("assigned_operator_id") else None
     status = data.get("status", "active")
     if status not in ("active", "maintenance", "retired"):
         status = "active"
@@ -1379,10 +1390,10 @@ def api_add_machine():
 
         cur = db.execute(
             """
-            INSERT INTO machines (unit_code, name, category, brand_model, deposit_amount, status, notes)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO machines (unit_code, name, category, brand_model, deposit_amount, rental_price, assigned_operator_id, status, notes)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (unit_code, display_name, category, brand_model, deposit_amount, status, notes),
+            (unit_code, display_name, category, brand_model, deposit_amount, rental_price, assigned_op_id, status, notes),
         )
         row = db.execute("SELECT * FROM machines WHERE id = ?", (cur.lastrowid,)).fetchone()
         created.append(dict(row))
@@ -1400,6 +1411,15 @@ def api_update_machine(machine_id: int):
     if not m:
         return jsonify({"error": "Machine not found."}), 404
     updates, params = [], []
+    if "name" in data and str(data["name"]).strip():
+        updates.append("name = ?")
+        params.append(str(data["name"]).strip())
+    if "category" in data and str(data["category"]).strip():
+        updates.append("category = ?")
+        params.append(re.sub(r"[^a-z0-9]+", "_", str(data["category"]).strip().lower()).strip("_"))
+    if "brand_model" in data:
+        updates.append("brand_model = ?")
+        params.append(str(data["brand_model"]).strip())
     if "status" in data and data["status"] in ("active", "maintenance", "retired"):
         updates.append("status = ?")
         params.append(data["status"])
@@ -1408,14 +1428,48 @@ def api_update_machine(machine_id: int):
         params.append(str(data["notes"]))
     if "deposit_amount" in data:
         updates.append("deposit_amount = ?")
-        params.append(max(0.0, float(data["deposit_amount"])))
+        params.append(max(0.0, float(data["deposit_amount"] or 0)))
+    if "rental_price" in data:
+        updates.append("rental_price = ?")
+        params.append(max(0.0, float(data["rental_price"] or 0)))
+    if "assigned_operator_id" in data:
+        op_id = int(data["assigned_operator_id"]) if data["assigned_operator_id"] else None
+        updates.append("assigned_operator_id = ?")
+        params.append(op_id)
     if not updates:
         return jsonify({"error": "No valid updates supplied."}), 400
     params.append(machine_id)
     db.execute(f"UPDATE machines SET {', '.join(updates)} WHERE id = ?", params)
     db.commit()
-    row = db.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
+    row = db.execute(
+        """
+        SELECT m.*, op.name AS assigned_operator_name, op.code AS assigned_operator_code
+        FROM machines m LEFT JOIN operators op ON op.id = m.assigned_operator_id
+        WHERE m.id = ?
+        """,
+        (machine_id,),
+    ).fetchone()
     return jsonify({"machine": dict(row)})
+
+
+@app.delete("/api/machines/<int:machine_id>")
+@roles_required("admin")
+def api_delete_machine(machine_id: int):
+    db = get_db()
+    m = db.execute("SELECT * FROM machines WHERE id = ?", (machine_id,)).fetchone()
+    if not m:
+        return jsonify({"error": "Machine not found."}), 404
+    has_bookings = db.execute(
+        "SELECT 1 FROM bookings WHERE machine_id = ? OR coupled_tractor_id = ? LIMIT 1",
+        (machine_id, machine_id),
+    ).fetchone()
+    if has_bookings:
+        db.execute("UPDATE machines SET status = 'retired' WHERE id = ?", (machine_id,))
+        db.commit()
+        return jsonify({"ok": True, "retired": True, "message": f"{m['unit_code']} has existing bookings so it was marked Retired instead of hard-deleted."})
+    db.execute("DELETE FROM machines WHERE id = ?", (machine_id,))
+    db.commit()
+    return jsonify({"ok": True, "retired": False, "message": f"Machine {m['unit_code']} deleted."})
 
 
 @app.get("/api/operators")
@@ -1434,6 +1488,13 @@ def api_list_operators():
     result = []
     for op in ops:
         d = dict(op)
+        assigned_machines = [
+            dict(am) for am in db.execute(
+                "SELECT id, unit_code, name, category, status FROM machines WHERE assigned_operator_id = ? ORDER BY unit_code",
+                (op["id"],),
+            ).fetchall()
+        ]
+        d["assigned_machines"] = assigned_machines
         jobs = [
             dict(j) for j in db.execute(
                 """
@@ -1458,6 +1519,57 @@ def api_list_operators():
     return jsonify({"date": target_date, "operators": result})
 
 
+@app.post("/api/operators")
+@roles_required("admin")
+def api_add_operator():
+    data = request.get_json(silent=True) or {}
+    name = str(data.get("name", "")).strip()
+    phone = normalize_phone(data.get("phone", ""))
+    code = str(data.get("code", "")).strip().upper()
+    skills = str(data.get("skills", "tractor_rotavator")).strip() or "tractor_rotavator"
+    address = str(data.get("address", "")).strip()
+    shift_start = str(data.get("shift_start", "06:00")).strip() or "06:00"
+    shift_end = str(data.get("shift_end", "20:00")).strip() or "20:00"
+    daily_wage = max(0.0, float(data.get("daily_wage", 600) or 600))
+    status = data.get("status", "active")
+    if status not in ("active", "on_leave", "inactive"):
+        status = "active"
+    village_id = int(data["village_id"]) if data.get("village_id") else None
+    assigned_machine_id = int(data["assigned_machine_id"]) if data.get("assigned_machine_id") else None
+
+    if len(name) < 2:
+        return jsonify({"error": "Worker name is required."}), 400
+    if len(phone) != 10:
+        return jsonify({"error": "Valid 10-digit phone number is required."}), 400
+
+    db = get_db()
+    if db.execute("SELECT 1 FROM operators WHERE phone = ?", (phone,)).fetchone():
+        return jsonify({"error": "A worker with this phone number already exists."}), 409
+
+    if not code:
+        cnt = db.execute("SELECT COUNT(*) FROM operators").fetchone()[0] + 1
+        code = f"OP-{cnt:02d}"
+        while db.execute("SELECT 1 FROM operators WHERE code = ?", (code,)).fetchone():
+            cnt += 1
+            code = f"OP-{cnt:02d}"
+    elif db.execute("SELECT 1 FROM operators WHERE code = ?", (code,)).fetchone():
+        return jsonify({"error": f"Worker ID {code} already exists."}), 409
+
+    cur = db.execute(
+        """
+        INSERT INTO operators (code, name, phone, skills, shift_start, shift_end, daily_wage, village_id, address, status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """,
+        (code, name, phone, skills, shift_start, shift_end, daily_wage, village_id, address, status),
+    )
+    op_id = cur.lastrowid
+    if assigned_machine_id:
+        db.execute("UPDATE machines SET assigned_operator_id = ? WHERE id = ?", (op_id, assigned_machine_id))
+    db.commit()
+    row = db.execute("SELECT * FROM operators WHERE id = ?", (op_id,)).fetchone()
+    return jsonify({"operator": dict(row), "message": f"Worker {code} added."}), 201
+
+
 @app.patch("/api/operators/<int:op_id>")
 @roles_required("admin")
 def api_update_operator(op_id: int):
@@ -1466,6 +1578,18 @@ def api_update_operator(op_id: int):
     if not db.execute("SELECT 1 FROM operators WHERE id = ?", (op_id,)).fetchone():
         return jsonify({"error": "Operator not found."}), 404
     updates, params = [], []
+    if "name" in data and str(data["name"]).strip():
+        updates.append("name = ?")
+        params.append(str(data["name"]).strip())
+    if "phone" in data:
+        ph = normalize_phone(data["phone"])
+        if len(ph) != 10:
+            return jsonify({"error": "Valid 10-digit phone number is required."}), 400
+        updates.append("phone = ?")
+        params.append(ph)
+    if "address" in data:
+        updates.append("address = ?")
+        params.append(str(data["address"]).strip())
     if "status" in data and data["status"] in ("active", "on_leave", "inactive"):
         updates.append("status = ?")
         params.append(data["status"])
@@ -1481,13 +1605,177 @@ def api_update_operator(op_id: int):
     if "daily_wage" in data:
         updates.append("daily_wage = ?")
         params.append(max(0.0, float(data["daily_wage"])))
-    if not updates:
+
+    if updates:
+        params.append(op_id)
+        db.execute(f"UPDATE operators SET {', '.join(updates)} WHERE id = ?", params)
+
+    if "assigned_machine_id" in data:
+        m_id = int(data["assigned_machine_id"]) if data["assigned_machine_id"] else None
+        db.execute("UPDATE machines SET assigned_operator_id = NULL WHERE assigned_operator_id = ?", (op_id,))
+        if m_id:
+            db.execute("UPDATE machines SET assigned_operator_id = ? WHERE id = ?", (op_id, m_id))
+
+    if not updates and "assigned_machine_id" not in data:
         return jsonify({"error": "No valid updates provided."}), 400
-    params.append(op_id)
-    db.execute(f"UPDATE operators SET {', '.join(updates)} WHERE id = ?", params)
+
     db.commit()
     row = db.execute("SELECT * FROM operators WHERE id = ?", (op_id,)).fetchone()
-    return jsonify({"operator": dict(row)})
+    return jsonify({"operator": dict(row), "message": "Worker updated."})
+
+
+@app.delete("/api/operators/<int:op_id>")
+@roles_required("admin")
+def api_delete_operator(op_id: int):
+    db = get_db()
+    op = db.execute("SELECT * FROM operators WHERE id = ?", (op_id,)).fetchone()
+    if not op:
+        return jsonify({"error": "Worker not found."}), 404
+    db.execute("UPDATE machines SET assigned_operator_id = NULL WHERE assigned_operator_id = ?", (op_id,))
+    has_bookings = db.execute("SELECT 1 FROM bookings WHERE operator_id = ? LIMIT 1", (op_id,)).fetchone()
+    if has_bookings:
+        db.execute("UPDATE operators SET status = 'inactive' WHERE id = ?", (op_id,))
+        db.commit()
+        return jsonify({"ok": True, "deactivated": True, "message": f"{op['code']} has existing bookings so they were deactivated instead of hard-deleted."})
+    db.execute("DELETE FROM operators WHERE id = ?", (op_id,))
+    db.commit()
+    return jsonify({"ok": True, "deactivated": False, "message": f"Worker {op['code']} deleted."})
+
+
+@app.route("/api/timeslots", methods=["GET", "POST"])
+@roles_required("admin", "owner")
+def api_timeslots():
+    db = get_db()
+    if request.method == "GET":
+        slots = [
+            dict(r) for r in db.execute(
+                """
+                SELECT ts.*, m.unit_code, m.name AS machine_name
+                FROM time_slots ts
+                LEFT JOIN machines m ON m.id = ts.machine_id
+                ORDER BY ts.start_time, ts.id
+                """
+            ).fetchall()
+        ]
+        blocked = [
+            dict(r) for r in db.execute(
+                """
+                SELECT bs.*, m.unit_code, m.name AS machine_name
+                FROM blocked_slots bs
+                LEFT JOIN machines m ON m.id = bs.machine_id
+                ORDER BY bs.block_date DESC, bs.start_time
+                LIMIT 100
+                """
+            ).fetchall()
+        ]
+        return jsonify({"time_slots": slots, "blocked_slots": blocked})
+
+    if g.user["role"] != "admin":
+        return jsonify({"error": "Only Admin can modify time slots."}), 403
+
+    data = request.get_json(silent=True) or {}
+    label = str(data.get("label", "")).strip()
+    start_time = str(data.get("start_time", "")).strip()
+    end_time = str(data.get("end_time", "")).strip()
+    machine_id = int(data["machine_id"]) if data.get("machine_id") else None
+    is_enabled = 1 if data.get("is_enabled", True) else 0
+
+    try:
+        s_min = time_to_minutes(start_time)
+        e_min = time_to_minutes(end_time)
+        if e_min <= s_min:
+            return jsonify({"error": "End time must be after start time."}), 400
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    if not label:
+        label = f"{start_time} – {end_time}"
+
+    cur = db.execute(
+        "INSERT INTO time_slots (machine_id, label, start_time, end_time, is_enabled) VALUES (?, ?, ?, ?, ?)",
+        (machine_id, label, start_time, end_time, is_enabled),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM time_slots WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return jsonify({"time_slot": dict(row), "message": "Time slot added."}), 201
+
+
+@app.route("/api/timeslots/<int:slot_id>", methods=["PATCH", "DELETE"])
+@roles_required("admin")
+def api_timeslot_detail(slot_id: int):
+    db = get_db()
+    slot = db.execute("SELECT * FROM time_slots WHERE id = ?", (slot_id,)).fetchone()
+    if not slot:
+        return jsonify({"error": "Time slot not found."}), 404
+
+    if request.method == "DELETE":
+        db.execute("DELETE FROM time_slots WHERE id = ?", (slot_id,))
+        db.commit()
+        return jsonify({"ok": True, "message": "Time slot deleted."})
+
+    data = request.get_json(silent=True) or {}
+    updates, params = [], []
+    if "label" in data and str(data["label"]).strip():
+        updates.append("label = ?")
+        params.append(str(data["label"]).strip())
+    if "start_time" in data:
+        time_to_minutes(data["start_time"])
+        updates.append("start_time = ?")
+        params.append(data["start_time"])
+    if "end_time" in data:
+        time_to_minutes(data["end_time"])
+        updates.append("end_time = ?")
+        params.append(data["end_time"])
+    if "machine_id" in data:
+        updates.append("machine_id = ?")
+        params.append(int(data["machine_id"]) if data["machine_id"] else None)
+    if "is_enabled" in data:
+        updates.append("is_enabled = ?")
+        params.append(1 if data["is_enabled"] else 0)
+
+    if not updates:
+        return jsonify({"error": "No valid updates provided."}), 400
+    params.append(slot_id)
+    db.execute(f"UPDATE time_slots SET {', '.join(updates)} WHERE id = ?", params)
+    db.commit()
+    row = db.execute("SELECT * FROM time_slots WHERE id = ?", (slot_id,)).fetchone()
+    return jsonify({"time_slot": dict(row), "message": "Time slot updated."})
+
+
+@app.post("/api/blocked-slots")
+@roles_required("admin")
+def api_add_blocked_slot():
+    data = request.get_json(silent=True) or {}
+    block_date = str(data.get("block_date", "")).strip()
+    start_time = str(data.get("start_time", "")).strip()
+    end_time = str(data.get("end_time", "")).strip()
+    reason = str(data.get("reason", "")).strip()
+    machine_id = int(data["machine_id"]) if data.get("machine_id") else None
+
+    try:
+        datetime.strptime(block_date, "%Y-%m-%d")
+        if time_to_minutes(end_time) <= time_to_minutes(start_time):
+            return jsonify({"error": "End time must be after start time."}), 400
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    db = get_db()
+    cur = db.execute(
+        "INSERT INTO blocked_slots (machine_id, block_date, start_time, end_time, reason) VALUES (?, ?, ?, ?, ?)",
+        (machine_id, block_date, start_time, end_time, reason),
+    )
+    db.commit()
+    row = db.execute("SELECT * FROM blocked_slots WHERE id = ?", (cur.lastrowid,)).fetchone()
+    return jsonify({"blocked_slot": dict(row), "message": "Date/time slot blocked."}), 201
+
+
+@app.delete("/api/blocked-slots/<int:block_id>")
+@roles_required("admin")
+def api_delete_blocked_slot(block_id: int):
+    db = get_db()
+    db.execute("DELETE FROM blocked_slots WHERE id = ?", (block_id,))
+    db.commit()
+    return jsonify({"ok": True, "message": "Blocked slot removed."})
 
 
 @app.get("/api/expenses")
