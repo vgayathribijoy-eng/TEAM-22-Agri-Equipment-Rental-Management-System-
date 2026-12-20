@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Live Machine &amp; Operator Schedule — Dharti Agri Rentals{% endblock %}
+
+{% block content %}
+<div class="container">
+  <div class="page-header">
+    <div>
+      <h1>Live Machine &amp; Operator Schedule</h1>
+      <p id="avail-subtitle">
+        {% if user.role in ('admin', 'owner', 'executive') %}
+          Choose a date and time to inspect machine models and availability.
+        {% else %}
+          Choose a date and time to see which machines are ready to book.
+        {% endif %}
+      </p>
+    </div>
+    <div class="flex gap-1" style="align-items:center;flex-wrap:wrap;">
+      <span class="avail-updated-pill" id="avail-updated-label">Loading...</span>
+      <button type="button" class="btn btn-outline btn-sm" id="avail-refresh-btn">Refresh</button>
+    </div>
+  </div>
+
+  <!-- Shared 3-step controls (same clean layout for customer, admin, and owner) -->
+  <div class="card mb-2" id="avail-controls-card">
+    <div class="step-label">1. Select Date</div>
+    <div class="filter-bar" style="align-items:center;margin-bottom:0;">
+      <button type="button" class="btn btn-outline btn-sm" id="avail-prev-day">&larr; Prev</button>
+      <input type="date" id="avail-date-input" aria-label="Schedule date" style="width:auto;" />
+      <button type="button" class="btn btn-outline btn-sm" id="avail-today-btn">Today</button>
+      <button type="button" class="btn btn-outline btn-sm" id="avail-next-day">Next &rarr;</button>
+    </div>
+
+    <div class="mt-2">
+      <div class="step-label">2. Pick Start Time</div>
+      <div class="time-pill-grid" id="avail-time-pills" role="group" aria-label="Start time"></div>
+    </div>
+
+    <div class="mt-2" style="max-width:300px;">
+      <div class="step-label">3. Machine Type <span class="muted" style="font-weight:400;">(optional)</span></div>
+      <select id="avail-service-filter">
+        <option value="">All Machine Types</option>
+      </select>
+    </div>
+  </div>
+
+  <!-- Board / Results Area -->
+  <div id="avail-board-area">
+    <div class="card empty-state">Loading schedule...</div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  window.CURRENT_USER = {{ user | tojson }};
+</script>
+<script src="{{ url_for('static', filename='js/availability.js') }}"></script>
+{% endblock %}

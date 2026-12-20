@@ -381,3 +381,150 @@ def generate_booking_code(conn, booking_date: str) -> str:
         seq += 1
         code = f"DA-{ymd}-{seq:03d}"
     return code
+
+
+_SERVICE_CATEGORY_FILTER = {
+    "tractor_rotavator": ("tractor",),
+    "seed_drill": ("seed_drill", "tractor"),
+    "combine_harvester": ("combine_harvester",),
+    "straw_reaper": ("straw_reaper", "tractor"),
+    "small_tools": ("battery_sprayer", "water_pump"),
+}
+
+
+def get_day_availability_board(conn, target_date: str, service_code: str | None = None) -> dict:
+    """Compute hourly machine and operator availability for a single date from bookings."""
+    overlapping = _active_bookings_overlapping_date(conn, target_date, target_date)
+
+    machines_rows = conn.execute(
+        "SELECT id, unit_code, name, category, brand_model, deposit_amount, status "
+        "FROM machines WHERE status != 'retired' ORDER BY category, unit_code"
+    ).fetchall()
+    operators_rows = conn.execute(
+        "SELECT id, code, name, skills, shift_start, shift_end, status "
+        "FROM operators WHERE status != 'inactive' ORDER BY code"
+    ).fetchall()
+
+    if service_code and service_code in _SERVICE_CATEGORY_FILTER:
+        allowed_cats = _SERVICE_CATEGORY_FILTER[service_code]
+        machines_rows = [m for m in machines_rows if m["category"] in allowed_cats]
+
+    machines_out = []
+    for m in machines_rows:
+        m_id = m["id"]
+        is_maint = m["status"] == "maintenance"
+
+        # Find all active bookings that block this machine (directly or as coupled tractor)
+        m_bookings = [
+            b for b in overlapping
+            if b["machine_id"] == m_id or b["coupled_tractor_id"] == m_id
+        ]
+        booked_slots = [
+            {
+                "booking_code": b["booking_code"],
+                "service_code": b["service_code"],
+                "start_time": b["start_time"],
+                "end_time": b["end_time"],
+                "booking_date": b["booking_date"],
+                "end_date": b["end_date"],
+                "billing_unit": b["billing_unit"],
+                "village_name": b["village_name"],
+                "is_coupled_tractor": b["coupled_tractor_id"] == m_id,
+                "pulled_unit": b["machine_code"] if b["coupled_tractor_id"] == m_id else None,
+            }
+            for b in m_bookings
+        ]
+
+        hours_out = []
+        for h in SLOT_HOURS:
+            t_str = f"{h:02d}:00"
+            if is_maint:
+                hours_out.append({
+                    "hour": h,
+                    "time": t_str,
+                    "state": "maintenance",
+                    "label": "Under Maintenance",
+                })
+                continue
+
+            h_s = h * 60
+            h_e = (h + 1) * 60
+            blocking = None
+            for b in m_bookings:
+                is_multi_or_day = (
+                    b["end_date"] > target_date
+                    or b["booking_date"] < target_date
+                    or b["billing_unit"] == "day"
+                )
+                if is_multi_or_day:
+                    blocking = b
+                    break
+                b_s = time_to_minutes(b["start_time"])
+                b_e = time_to_minutes(b["end_time"])
+                if intervals_overlap(h_s, h_e, b_s, b_e):
+                    blocking = b
+                    break
+
+            if blocking is not None:
+                if blocking["coupled_tractor_id"] == m_id:
+                    label = f"Busy: Pulling {blocking['machine_code']} ({blocking['start_time']}–{blocking['end_time']}, {blocking['village_name']})"
+                elif blocking["billing_unit"] == "day" or blocking["end_date"] > target_date or blocking["booking_date"] < target_date:
+                    label = f"Booked all day ({blocking['booking_date']} to {blocking['end_date']}, {blocking['village_name']})"
+                else:
+                    label = f"Booked {blocking['start_time']}–{blocking['end_time']} ({blocking['village_name']})"
+                hours_out.append({
+                    "hour": h,
+                    "time": t_str,
+                    "state": "booked",
+                    "label": label,
+                })
+            else:
+                hours_out.append({
+                    "hour": h,
+                    "time": t_str,
+                    "state": "free",
+                    "label": "Free",
+                })
+
+        machines_out.append({
+            "id": m["id"],
+            "unit_code": m["unit_code"],
+            "name": m["name"],
+            "category": m["category"],
+            "brand_model": m["brand_model"],
+            "deposit_amount": float(m["deposit_amount"] or 0),
+            "status": m["status"],
+            "booked_slots": booked_slots,
+            "hours": hours_out,
+        })
+
+    active_ops = [op for op in operators_rows if op["status"] == "active"]
+    total_active_ops = len(active_ops)
+    operators_summary = []
+    for h in SLOT_HOURS:
+        h_s = h * 60
+        h_e = (h + 1) * 60
+        free_count = 0
+        busy_codes = []
+        for op in active_ops:
+            if is_operator_free(overlapping, op, h_s, h_e):
+                free_count += 1
+            else:
+                busy_codes.append(op["code"])
+        operators_summary.append({
+            "hour": h,
+            "time": f"{h:02d}:00",
+            "free": free_count,
+            "total": total_active_ops,
+            "busy_codes": busy_codes,
+        })
+
+    return {
+        "date": target_date,
+        "work_start_hour": WORK_START_HOUR,
+        "work_end_hour": WORK_END_HOUR,
+        "hours": [f"{h:02d}:00" for h in SLOT_HOURS],
+        "machines": machines_out,
+        "operators_summary": operators_summary,
+        "total_active_operators": total_active_ops,
+    }

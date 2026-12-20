@@ -31,6 +31,7 @@ from booking_engine import (
     check_slot_options,
     determine_season,
     generate_booking_code,
+    get_day_availability_board,
     time_to_minutes,
 )
 from database import get_connection
@@ -265,6 +266,12 @@ def home_for_role(role: str):
 @app.route("/")
 def index_page():
     return render_template("index.html", user=current_user())
+
+
+@app.route("/availability")
+@login_required
+def availability_page():
+    return render_template("availability.html", user=g.user)
 
 
 @app.route("/login")
@@ -521,6 +528,60 @@ def api_availability_check():
         if res.get("selected_operator"):
             res["selected_operator"].pop("daily_wage", None)
     return jsonify(res)
+
+
+@app.get("/api/availability")
+@login_required
+def api_availability_board():
+    """Day availability board for /availability (staff timeline vs sanitized customer view)."""
+    raw_date = str(request.args.get("date") or date.today().isoformat()).strip()
+    service_code = str(request.args.get("service_code") or "").strip() or None
+    if service_code == "all":
+        service_code = None
+
+    try:
+        target_date = datetime.strptime(raw_date, "%Y-%m-%d").date().isoformat()
+    except ValueError:
+        return jsonify({"error": "Invalid date format. Please use YYYY-MM-DD."}), 400
+
+    db = get_db()
+    board = get_day_availability_board(db, target_date, service_code=service_code)
+
+    services_rows = db.execute(
+        "SELECT code, name_en, name_hi, pricing_unit, rate, primary_category "
+        "FROM service_types ORDER BY is_primary DESC, id ASC"
+    ).fetchall()
+    board["services"] = [dict(r) for r in services_rows]
+
+    # Staff (admin/owner/executive) get the full board with model details, operator counts, and booking tooltips
+    if g.user["role"] in ("admin", "owner", "executive"):
+        return jsonify(board)
+
+    # Customers never receive unit codes, booked times/villages, or operator counts
+    sanitized_machines = []
+    for m in board["machines"]:
+        sanitized_machines.append({
+            "category": m["category"],
+            "status": m["status"],
+            "hours": [
+                {
+                    "hour": slot["hour"],
+                    "time": slot["time"],
+                    "state": slot["state"],
+                    "label": "Free" if slot["state"] == "free" else ("Under Maintenance" if slot["state"] == "maintenance" else "Booked"),
+                }
+                for slot in m["hours"]
+            ],
+        })
+
+    return jsonify({
+        "date": board["date"],
+        "work_start_hour": board["work_start_hour"],
+        "work_end_hour": board["work_end_hour"],
+        "hours": board["hours"],
+        "services": board["services"],
+        "machines": sanitized_machines,
+    })
 
 
 # ---------------------------------------------------------------------------

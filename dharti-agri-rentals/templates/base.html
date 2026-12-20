@@ -44,6 +44,7 @@
       <nav class="nav-links" aria-label="Main navigation">
         <a href="/" class="{% if request.path == '/' %}active{% endif %}">Home</a>
         {% if user %}
+          <a href="/availability" class="{% if request.path == '/availability' %}active{% endif %}">Live Schedule</a>
           {% if user.role in ('worker', 'admin') %}
             <a href="/worker" class="{% if request.path == '/worker' %}active{% endif %}">Worker Dashboard</a>
           {% endif %}

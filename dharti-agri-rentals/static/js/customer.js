@@ -9,6 +9,7 @@
     bookingsById: {},
     lastCheck: null,
     payingBooking: null,
+    preferredMachineId: null,
   };
 
   const els = {
@@ -158,6 +159,7 @@
       days: Number(els.days.value || 0),
       hours: Number(els.hours.value || 0),
       tool_category: svc.code === "small_tools" ? els.toolCat.value : null,
+      machine_id: state.preferredMachineId || null,
     };
 
     try {
@@ -305,6 +307,7 @@
           land_acres: Number(els.acres.value),
           service_code: svc.code,
           tool_category: svc.code === "small_tools" ? els.toolCat.value : null,
+          machine_id: state.preferredMachineId || null,
           booking_date: els.date.value,
           start_time: els.startTime.value || "08:00",
           days: Number(els.days.value || 0),
@@ -622,6 +625,7 @@
       hiddenEl: els.service,
       menuEl: document.getElementById("b-service-menu"),
       onSelect: () => {
+        state.preferredMachineId = null;
         updateServiceFields();
         scheduleCheck();
       },
@@ -644,6 +648,7 @@
       if (exists) els.startTime.value = qp.get("time");
     }
     if (qp.get("tool_category")) els.toolCat.value = qp.get("tool_category");
+    if (qp.get("machine_id")) state.preferredMachineId = Number(qp.get("machine_id")) || null;
 
     updateServiceFields();
 

@@ -1529,3 +1529,60 @@ td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   color: var(--text-muted);
   padding: 0 4px;
 }
+
+/* Availability Board (/availability) */
+.avail-updated-pill {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+
+.op-cell {
+  font-weight: 700;
+  text-align: center;
+}
+
+.op-cell.op-none {
+  background: var(--red-soft) !important;
+  color: var(--red-text);
+}
+
+.op-cell.op-low {
+  background: var(--accent-soft) !important;
+  color: var(--warning-text);
+}
+
+.op-cell.op-ok {
+  background: var(--green-soft) !important;
+  color: var(--green-text);
+}
+
+.avail-detail-list {
+  display: grid;
+  gap: 4px;
+  font-size: 0.8rem;
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 8px;
+  color: var(--text-muted);
+}
+
+.avail-detail-list strong {
+  color: var(--text);
+  font-weight: 600;
+  text-align: right;
+}
+
+.avail-detail-note {
+  margin-top: 4px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-size: 0.76rem;
+}
